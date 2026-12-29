@@ -1,0 +1,25 @@
+[package]
+name = "markdesk-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+description = "Pure-Rust Office & PDF to AI/RAG Markdown conversion library"
+
+[dependencies]
+thiserror.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+rayon.workspace = true
+zip.workspace = true
+quick-xml.workspace = true
+calamine.workspace = true
+pdf_oxide.workspace = true
+csv.workspace = true
+scraper.workspace = true
+regex.workspace = true
+walkdir.workspace = true
+chrono.workspace = true
+encoding_rs.workspace = true

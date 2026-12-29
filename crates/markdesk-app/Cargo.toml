@@ -1,0 +1,25 @@
+[package]
+name = "markdesk-app"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+description = "MarkDesk unified Desktop GUI, multi-threaded CLI, and MCP Server binary"
+
+[[bin]]
+name = "markdesk"
+path = "src/main.rs"
+
+[dependencies]
+markdesk-core.workspace = true
+markdesk-mcp.workspace = true
+clap.workspace = true
+eframe.workspace = true
+egui.workspace = true
+egui_commonmark.workspace = true
+rfd.workspace = true
+arboard.workspace = true
+serde.workspace = true
+serde_json.workspace = true
