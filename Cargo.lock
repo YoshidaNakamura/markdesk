@@ -2348,9 +2348,11 @@ dependencies = [
  "egui_commonmark",
  "markdesk-core",
  "markdesk-mcp",
+ "pdf_oxide",
  "rfd",
  "serde",
  "serde_json",
+ "zip",
 ]
 
 [[package]]
