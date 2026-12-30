@@ -98,6 +98,18 @@ if [ -z "$OUTPUT" ] && [ -z "$STAGE_ONLY" ]; then
   fi
 fi
 
+TMP_WORK=""
+GENERATED_ICNS_DIR=""
+cleanup() {
+  if [ -n "$TMP_WORK" ] && [ -d "$TMP_WORK" ]; then
+    rm -rf "$TMP_WORK"
+  fi
+  if [ -n "$GENERATED_ICNS_DIR" ] && [ -d "$GENERATED_ICNS_DIR" ]; then
+    rm -rf "$GENERATED_ICNS_DIR"
+  fi
+}
+trap cleanup EXIT
+
 # Auto-discover or generate a real .icns from the existing PNG icon assets.
 if [ -z "$ICON" ]; then
   for candidate in \
@@ -122,25 +134,15 @@ if [ -z "$ICON" ]; then
     echo "Error: 256px icon asset not found: ${PNG_256}" >&2
     exit 1
   fi
-  GENERATED_ICNS="$(mktemp -t markdesk-icns.XXXXXX).icns"
+  # Portable template: BSD/macOS `mktemp -t prefix.XXXXXX` can leave XXXXXX literal.
+  GENERATED_ICNS_DIR="$(mktemp -d "${TMPDIR:-/tmp}/markdesk-icns.XXXXXX")"
+  GENERATED_ICNS="${GENERATED_ICNS_DIR}/markdesk.icns"
   python3 "${SCRIPT_DIR}/make-icns.py" \
     --png-256 "$PNG_256" \
     --png-512 "$PNG_512" \
     --output "$GENERATED_ICNS"
   ICON="$GENERATED_ICNS"
 fi
-
-TMP_WORK=""
-GENERATED_ICNS=""
-cleanup() {
-  if [ -n "$TMP_WORK" ] && [ -d "$TMP_WORK" ]; then
-    rm -rf "$TMP_WORK"
-  fi
-  if [ -n "$GENERATED_ICNS" ] && [ -f "$GENERATED_ICNS" ]; then
-    rm -f "$GENERATED_ICNS"
-  fi
-}
-trap cleanup EXIT
 
 if [ -n "$STAGE_ONLY" ]; then
   DMG_STAGE="$STAGE_ONLY"
