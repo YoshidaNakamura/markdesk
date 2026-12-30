@@ -23,6 +23,20 @@ pub fn supported_formats() -> &'static [Format] {
 
 /// Read a file from disk and convert it to Markdown/JSON with post-processing.
 pub fn convert_file(path: impl AsRef<Path>, options: &ConvertOptions) -> Result<ConversionResult> {
+    let started = Instant::now();
+    let (format, parsed) = parse_file(path, options)?;
+    let elapsed_ms = started.elapsed().as_millis() as u64;
+    Ok(postprocess::apply_postprocessing(
+        parsed, format, options, elapsed_ms,
+    ))
+}
+
+/// Read and parse a file from disk into an intermediate `(Format, ParsedDocument)`
+/// before post-processing (frontmatter, PII redaction, RAG chunking).
+pub fn parse_file(
+    path: impl AsRef<Path>,
+    options: &ConvertOptions,
+) -> Result<(Format, ParsedDocument)> {
     let path = path.as_ref();
     let bytes = std::fs::read(path)?;
     let mut effective_opts = options.clone();
@@ -32,17 +46,16 @@ pub fn convert_file(path: impl AsRef<Path>, options: &ConvertOptions) -> Result<
             .and_then(|n| n.to_str())
             .map(ToOwned::to_owned);
     }
-    convert_bytes(&bytes, Some(path), &effective_opts)
+    parse_bytes(&bytes, Some(path), &effective_opts)
 }
 
-/// Convert in-memory document bytes to Markdown with optional path hint and options.
-pub fn convert_bytes(
+/// Parse in-memory document bytes into an intermediate `(Format, ParsedDocument)`
+/// before post-processing.
+pub fn parse_bytes(
     bytes: &[u8],
     path_hint: Option<&Path>,
     options: &ConvertOptions,
-) -> Result<ConversionResult> {
-    let started = Instant::now();
-
+) -> Result<(Format, ParsedDocument)> {
     let format = options
         .format_hint
         .filter(Format::is_supported)
@@ -69,6 +82,28 @@ pub fn convert_bytes(
         parsed.metadata.file_size_bytes = Some(bytes.len() as u64);
     }
 
+    Ok((format, parsed))
+}
+
+/// Re-apply post-processing (normalization, PII redaction, RAG chunking, YAML frontmatter)
+/// to an already-parsed document in memory without re-reading or re-parsing from disk.
+pub fn reprocess_parsed(
+    parsed: &ParsedDocument,
+    format: Format,
+    options: &ConvertOptions,
+    elapsed_ms: u64,
+) -> ConversionResult {
+    postprocess::apply_postprocessing(parsed.clone(), format, options, elapsed_ms)
+}
+
+/// Convert in-memory document bytes to Markdown with optional path hint and options.
+pub fn convert_bytes(
+    bytes: &[u8],
+    path_hint: Option<&Path>,
+    options: &ConvertOptions,
+) -> Result<ConversionResult> {
+    let started = Instant::now();
+    let (format, parsed) = parse_bytes(bytes, path_hint, options)?;
     let elapsed_ms = started.elapsed().as_millis() as u64;
     Ok(postprocess::apply_postprocessing(
         parsed, format, options, elapsed_ms,
@@ -121,5 +156,52 @@ mod tests {
     fn normalize_markdown_collapses_blank_lines() {
         let normalized = postprocess::normalize_markdown("\r\n# Title  \r\n\r\n\r\nHello\n\n");
         assert_eq!(normalized, "# Title\n\nHello\n");
+    }
+
+    #[test]
+    fn parse_file_and_reprocess_parsed_in_memory() {
+        let tmp_path = std::env::temp_dir().join(format!(
+            "markdesk_core_parse_test_{}.html",
+            std::process::id()
+        ));
+        let html = "<!doctype html><html><head><title>Spec</title></head><body>\
+            <h1>Overview</h1><p>Contact alice@example.com for details.</p>\
+            <h2>Details</h2><p>Pure Rust conversion without disk re-reads.</p>\
+            </body></html>";
+        std::fs::write(&tmp_path, html).unwrap();
+
+        let (format, parsed) = parse_file(&tmp_path, &ConvertOptions::default()).unwrap();
+        let _ = std::fs::remove_file(&tmp_path);
+
+        assert_eq!(format, Format::Html);
+        assert_eq!(
+            parsed.metadata.source_name.as_deref(),
+            tmp_path.file_name().and_then(|n| n.to_str())
+        );
+
+        let plain = reprocess_parsed(&parsed, format, &ConvertOptions::default(), 0);
+        assert!(!plain.markdown.starts_with("---\n"));
+        assert!(plain.markdown.contains("alice@example.com"));
+        assert!(plain.chunks.is_empty());
+        assert_eq!(plain.pii_report.total_redactions, 0);
+
+        let enriched = reprocess_parsed(
+            &parsed,
+            format,
+            &ConvertOptions {
+                frontmatter: true,
+                redact_pii: true,
+                chunk_max_tokens: Some(32),
+                chunk_overlap: 4,
+                ..ConvertOptions::default()
+            },
+            1,
+        );
+        assert!(enriched.markdown.starts_with("---\n"));
+        assert!(!enriched.markdown.contains("alice@example.com"));
+        assert!(enriched.markdown.contains("[REDACTED_EMAIL]"));
+        assert_eq!(enriched.pii_report.total_redactions, 1);
+        assert!(!enriched.chunks.is_empty());
+        assert_eq!(enriched.elapsed_ms, 1);
     }
 }
