@@ -3,8 +3,8 @@ mod theme;
 mod views;
 
 use crate::gui::state::{
-    default_export_filename, unique_export_filename, ConversionJob, ParsedWorkerOutput,
-    WorkbenchState, WorkerResult,
+    default_export_filename, directory_has_case_insensitive_name, unique_export_filename,
+    ConversionJob, ParsedWorkerOutput, ReprocessJob, WorkbenchState, WorkerResult,
 };
 use crate::gui::theme::{apply_theme, install_unicode_fonts, Palette};
 use crate::gui::views::{
@@ -15,10 +15,16 @@ use eframe::egui::{self, Id, Key, KeyboardShortcut, Modifiers};
 use egui_commonmark::CommonMarkCache;
 use markdesk_core::ConvertOptions;
 use std::collections::VecDeque;
-use std::path::PathBuf;
+use std::fs::{self, OpenOptions};
+use std::io::{self, Write};
+use std::panic::{catch_unwind, AssertUnwindSafe};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{mpsc, Arc, Mutex};
 use std::thread;
 use std::time::Instant;
+
+static EXPORT_TMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 
 const ICON_DIMENSION: u32 = 64;
 const ICON_RGBA_BYTES: &[u8] = include_bytes!("../../assets/icon/icon-64.rgba");
@@ -82,9 +88,14 @@ impl MarkDeskApp {
         }
     }
 
-    fn drain_worker_results(&mut self) {
+    fn drain_worker_results(&mut self, ctx: &egui::Context) {
         while let Ok(msg) = self.rx.try_recv() {
             self.state.apply_worker_result(msg);
+        }
+        if !self.state.pending_reprocess.is_empty() {
+            let jobs = std::mem::take(&mut self.state.pending_reprocess);
+            let opts = self.state.convert_options();
+            self.spawn_reprocess_jobs(ctx, jobs, opts);
         }
     }
 
@@ -125,8 +136,8 @@ impl MarkDeskApp {
                 };
 
                 let started = Instant::now();
-                let outcome = markdesk_core::parse_file(&job.path, &options)
-                    .map(|(format, parsed)| {
+                let outcome = match catch_unwind(AssertUnwindSafe(|| {
+                    markdesk_core::parse_file(&job.path, &options).map(|(format, parsed)| {
                         let mut result =
                             markdesk_core::reprocess_parsed(&parsed, format, &options, 0);
                         result.elapsed_ms = started.elapsed().as_millis() as u64;
@@ -136,11 +147,78 @@ impl MarkDeskApp {
                             result,
                         }
                     })
-                    .map_err(|e| e.to_string());
+                })) {
+                    Ok(Ok(output)) => Ok(output),
+                    Ok(Err(err)) => Err(err.to_string()),
+                    Err(_) => Err("conversion worker panicked".to_string()),
+                };
                 let _ = tx.send(WorkerResult {
                     item_id: job.item_id,
                     generation: job.generation,
                     options_rev,
+                    outcome,
+                });
+                ctx.request_repaint();
+            });
+        }
+    }
+
+    fn spawn_reprocess_jobs(
+        &self,
+        ctx: &egui::Context,
+        jobs: Vec<ReprocessJob>,
+        options: ConvertOptions,
+    ) {
+        if jobs.is_empty() {
+            return;
+        }
+        let worker_count = thread::available_parallelism()
+            .map(|n| n.get())
+            .unwrap_or(4)
+            .min(jobs.len())
+            .clamp(1, 8);
+        let queue = Arc::new(Mutex::new(VecDeque::from(jobs)));
+        let options = Arc::new(options);
+
+        for _ in 0..worker_count {
+            let queue = Arc::clone(&queue);
+            let options = Arc::clone(&options);
+            let tx = self.tx.clone();
+            let ctx = ctx.clone();
+            thread::spawn(move || loop {
+                let job = {
+                    let Ok(mut guard) = queue.lock() else {
+                        break;
+                    };
+                    guard.pop_front()
+                };
+                let Some(job) = job else {
+                    break;
+                };
+                let started = Instant::now();
+                let outcome = match catch_unwind(AssertUnwindSafe(|| {
+                    let mut result = markdesk_core::reprocess_parsed(
+                        &job.parsed,
+                        job.format,
+                        &options,
+                        job.elapsed_ms,
+                    );
+                    if result.elapsed_ms == 0 {
+                        result.elapsed_ms = started.elapsed().as_millis() as u64;
+                    }
+                    ParsedWorkerOutput {
+                        format: job.format,
+                        parsed: job.parsed,
+                        result,
+                    }
+                })) {
+                    Ok(output) => Ok(output),
+                    Err(_) => Err("reprocess worker panicked".to_string()),
+                };
+                let _ = tx.send(WorkerResult {
+                    item_id: job.item_id,
+                    generation: job.generation,
+                    options_rev: job.options_rev,
                     outcome,
                 });
                 ctx.request_repaint();
@@ -228,7 +306,7 @@ impl MarkDeskApp {
             res.markdown.clone()
         };
 
-        match std::fs::write(&dest, payload) {
+        match write_bytes_noclobber_or_replace(&dest, payload.as_bytes(), true) {
             Ok(()) => self
                 .state
                 .set_toast(format!("Saved {}", dest.display()), false),
@@ -237,6 +315,13 @@ impl MarkDeskApp {
     }
 
     fn export_all(&mut self, as_json: bool) {
+        if self.state.items.iter().any(|item| item.is_converting()) {
+            self.state.set_toast(
+                "Wait for conversion to finish before exporting".to_string(),
+                true,
+            );
+            return;
+        }
         let Some(dir) = rfd::FileDialog::new().pick_folder() else {
             return;
         };
@@ -254,20 +339,21 @@ impl MarkDeskApp {
             let Some(res) = item.result() else {
                 continue;
             };
-            let filename = unique_export_filename(&item.path, ext, &mut used_names);
-            let dest = dir.join(filename);
-            let write_outcome = if as_json {
+            let payload = if as_json {
                 match serde_json::to_string_pretty(res) {
-                    Ok(json) => std::fs::write(&dest, json).is_ok(),
-                    Err(_) => false,
+                    Ok(json) => json,
+                    Err(_) => {
+                        failed += 1;
+                        continue;
+                    }
                 }
             } else {
-                std::fs::write(&dest, &res.markdown).is_ok()
+                res.markdown.clone()
             };
-            if write_outcome {
-                exported += 1;
-            } else {
-                failed += 1;
+
+            match export_payload_noclobber(&dir, &item.path, ext, &payload, &mut used_names) {
+                Ok(_) => exported += 1,
+                Err(_) => failed += 1,
             }
         }
 
@@ -333,8 +419,10 @@ impl MarkDeskApp {
                 UiAction::ExportAllMarkdown => self.export_all(false),
                 UiAction::ExportAllJson => self.export_all(true),
                 UiAction::ReprocessOptions => {
-                    self.state.reprocess_cached_all();
+                    let jobs = self.state.begin_reprocess_cached();
+                    let opts = self.state.convert_options();
                     self.cached_json = None;
+                    self.spawn_reprocess_jobs(ctx, jobs, opts);
                 }
                 UiAction::ReconvertAll => {
                     let jobs = self.state.prepare_reconvert_all();
@@ -365,8 +453,10 @@ impl MarkDeskApp {
                 UiAction::SaveJson(id) => self.save_single(id, true),
                 UiAction::EnableChunkPreset(preset) => {
                     self.state.chunk_preset = preset;
-                    self.state.reprocess_cached_all();
+                    let jobs = self.state.begin_reprocess_cached();
+                    let opts = self.state.convert_options();
                     self.cached_json = None;
+                    self.spawn_reprocess_jobs(ctx, jobs, opts);
                 }
             }
         }
@@ -385,7 +475,7 @@ impl eframe::App for MarkDeskApp {
             }
         }
 
-        self.drain_worker_results();
+        self.drain_worker_results(&ctx);
         self.state.prune_expired_toast();
 
         // Handle dropped files from OS drag-and-drop
@@ -445,9 +535,112 @@ impl eframe::App for MarkDeskApp {
     }
 }
 
+fn write_bytes_noclobber_or_replace(
+    dest: &Path,
+    bytes: &[u8],
+    allow_replace: bool,
+) -> io::Result<()> {
+    if let Some(parent) = dest.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    if allow_replace {
+        return fs::write(dest, bytes);
+    }
+    persist_noclobber(dest, bytes)
+}
+
+fn persist_noclobber(dest: &Path, bytes: &[u8]) -> io::Result<()> {
+    let dir = dest.parent().unwrap_or_else(|| Path::new("."));
+    fs::create_dir_all(dir)?;
+    let tmp_name = format!(
+        ".markdesk-export-{}-{}.tmp",
+        std::process::id(),
+        EXPORT_TMP_COUNTER.fetch_add(1, Ordering::Relaxed)
+    );
+    let tmp_path = dir.join(tmp_name);
+    {
+        let mut file = OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&tmp_path)?;
+        file.write_all(bytes)?;
+        file.sync_all()?;
+    }
+    let publish = fs::hard_link(&tmp_path, dest).or_else(|_| {
+        let mut file = OpenOptions::new().write(true).create_new(true).open(dest)?;
+        file.write_all(bytes)?;
+        Ok(())
+    });
+    let _ = fs::remove_file(&tmp_path);
+    publish
+}
+
+fn export_payload_noclobber(
+    dir: &Path,
+    source: &Path,
+    ext: &str,
+    payload: &str,
+    used_names: &mut std::collections::HashSet<String>,
+) -> io::Result<PathBuf> {
+    let mut filename = unique_export_filename(source, ext, used_names);
+    loop {
+        if directory_has_case_insensitive_name(dir, &filename) {
+            filename = next_collision_name(&filename, used_names);
+            continue;
+        }
+        let dest = dir.join(&filename);
+        match persist_noclobber(&dest, payload.as_bytes()) {
+            Ok(()) => return Ok(dest),
+            Err(err) if err.kind() == io::ErrorKind::AlreadyExists => {
+                filename = next_collision_name(&filename, used_names);
+            }
+            Err(err) => return Err(err),
+        }
+    }
+}
+
+fn next_collision_name(
+    current: &str,
+    used_names: &mut std::collections::HashSet<String>,
+) -> String {
+    let path = Path::new(current);
+    let stem = path
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or("document");
+    let ext = path.extension().and_then(|s| s.to_str()).unwrap_or("md");
+    let base_stem = stem
+        .rsplit_once('_')
+        .and_then(|(prefix, suffix)| suffix.parse::<usize>().ok().map(|_| prefix))
+        .unwrap_or(stem);
+    let mut n = 2usize;
+    loop {
+        let candidate = format!("{base_stem}_{n}.{ext}");
+        if used_names.insert(candidate.to_lowercase()) {
+            return candidate;
+        }
+        n += 1;
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn persist_noclobber_refuses_existing_and_case_collisions() {
+        let dir =
+            std::env::temp_dir().join(format!("markdesk_export_noclobber_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let first = dir.join("report.md");
+        persist_noclobber(&first, b"one").unwrap();
+        let err = persist_noclobber(&first, b"two").unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::AlreadyExists);
+        assert_eq!(fs::read_to_string(&first).unwrap(), "one");
+        assert!(directory_has_case_insensitive_name(&dir, "REPORT.md"));
+        let _ = fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn embedded_window_icon_has_valid_rgba_dimensions() {

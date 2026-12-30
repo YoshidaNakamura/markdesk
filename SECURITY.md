@@ -18,19 +18,17 @@ Security fixes are released on the latest minor release line:
 
 | Version | Supported |
 | :--- | :---: |
-| `0.2.x` (upcoming) | Yes |
-| `0.1.x` (current) | Yes |
+| `0.2.x` (unpublished candidate) | Yes |
+| `0.1.x` (current published) | Yes |
 | `< 0.1.0` | No |
 
 ---
 
 ## Reporting a Vulnerability
 
-**Please do not report security vulnerabilities through public GitHub issues or discussions.**
+**Please do not report security vulnerabilities through public GitHub issues.**
 
-Instead, please report them privately using **GitHub Security Advisories**:
-
-- **[Open a Private Security Advisory](https://github.com/YoshidaNakamura/markdesk/security/advisories/new)**
+GitHub private vulnerability reporting is not enabled on this repository yet. Until it is turned on, open a public issue that asks for a private contact channel and **does not** include exploit details, confidential documents, or proof-of-concept payloads.
 
 When reporting a vulnerability, please include as much of the following as possible:
 

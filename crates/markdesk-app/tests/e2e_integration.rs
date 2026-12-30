@@ -710,3 +710,99 @@ fn e2e_corrupted_files_exit_nonzero_without_panics() {
         );
     }
 }
+
+#[test]
+fn e2e_redact_pii_sanitizes_html_metadata_and_labelled_cccd() {
+    let tmp = TempDir::new("redact");
+    let html_path = tmp.path().join("meta.html");
+    fs::write(
+        &html_path,
+        "<!doctype html><html><head><title>Contact title@example.com</title>\
+         <meta name=\"author\" content=\"author@example.com\"></head>\
+         <body><p>Body body@example.com</p></body></html>",
+    )
+    .unwrap();
+
+    let plain = run_markdesk(&["convert", html_path.to_str().unwrap(), "--frontmatter"]);
+    assert!(plain.status.success());
+    let plain_out = String::from_utf8_lossy(&plain.stdout);
+    assert!(plain_out.contains("title@example.com"));
+    assert!(plain_out.contains("author@example.com"));
+
+    let redacted = run_markdesk(&[
+        "convert",
+        html_path.to_str().unwrap(),
+        "--frontmatter",
+        "--redact-pii",
+    ]);
+    assert!(redacted.status.success());
+    let redacted_out = String::from_utf8_lossy(&redacted.stdout);
+    assert!(!redacted_out.contains("title@example.com"));
+    assert!(!redacted_out.contains("author@example.com"));
+    assert!(!redacted_out.contains("body@example.com"));
+    assert!(redacted_out.contains("[REDACTED_EMAIL]"));
+
+    let table_path = tmp.path().join("ids.html");
+    fs::write(
+        &table_path,
+        "<!doctype html><html><body>\
+         <table><tr><th>Name</th><th>CCCD</th><th>Invoice</th></tr>\
+         <tr><td>An</td><td>079095012345</td><td>123456789012</td></tr></table>\
+         </body></html>",
+    )
+    .unwrap();
+    let table = run_markdesk(&["convert", table_path.to_str().unwrap(), "--redact-pii"]);
+    assert!(table.status.success());
+    let table_out = String::from_utf8_lossy(&table.stdout);
+    assert!(!table_out.contains("079095012345"));
+    assert!(table_out.contains("[REDACTED_ID]"));
+    assert!(table_out.contains("123456789012"));
+}
+
+#[test]
+fn e2e_unreadable_html_fails_and_recoverable_malformed_html_succeeds() {
+    let tmp = TempDir::new("html-corrupt");
+    let unreadable = tmp.path().join("unreadable.html");
+    fs::write(&unreadable, b"<html>\0<body>nope</body></html>").unwrap();
+    let bad = run_markdesk(&["convert", unreadable.to_str().unwrap()]);
+    assert!(!bad.status.success());
+    let stderr = String::from_utf8_lossy(&bad.stderr);
+    assert!(stderr.contains("Error:"));
+    assert!(!stderr.contains("panicked at"));
+
+    let malformed = tmp.path().join("malformed.html");
+    fs::write(
+        &malformed,
+        "<!DOCTYPE html><html lang='vi><head><title>Broken HTML<style>body { color: red; /* unclosed style\n\
+         <body><main><h1>Tiêu đề chưa đóng<p>Đoạn văn <b>in đậm <i>nghiêng\
+         <table><tr><td>Ô 1<td>Ô 2<tr><td>Thiếu thẻ đóng\
+         <script>var x = 'unclosed script tag; if (a < b && c > d) {\
+         <a href=\"https://example.com/broken>Liên kết lỗi &invalidEntity; &#xZZZZ;",
+    )
+    .unwrap();
+    let corrupt = run_markdesk(&["convert", malformed.to_str().unwrap()]);
+    assert!(
+        !corrupt.status.success(),
+        "unclosed style/script HTML must fail instead of converting to leftover raw text"
+    );
+    let corrupt_stderr = String::from_utf8_lossy(&corrupt.stderr);
+    assert!(corrupt_stderr.contains("Error:"));
+    assert!(!corrupt_stderr.contains("panicked at"));
+    assert!(corrupt_stderr.to_lowercase().contains("unclosed"));
+
+    let recoverable = tmp.path().join("recoverable.html");
+    fs::write(
+        &recoverable,
+        "<html><body><h1>Unclosed<p>Paragraph <b>bold<i>mix</tr></table>",
+    )
+    .unwrap();
+    let recovered = run_markdesk(&["convert", recoverable.to_str().unwrap()]);
+    assert!(
+        recovered.status.success(),
+        "recoverable malformed HTML should convert: {}",
+        String::from_utf8_lossy(&recovered.stderr)
+    );
+    let stdout = String::from_utf8_lossy(&recovered.stdout);
+    assert!(stdout.contains("Unclosed"));
+    assert!(stdout.contains("Paragraph"));
+}

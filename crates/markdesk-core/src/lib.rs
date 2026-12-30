@@ -164,7 +164,7 @@ mod tests {
             "markdesk_core_parse_test_{}.html",
             std::process::id()
         ));
-        let html = "<!doctype html><html><head><title>Spec</title></head><body>\
+        let html = "<!doctype html><html><head><title>Spec alice@example.com</title></head><body>\
             <h1>Overview</h1><p>Contact alice@example.com for details.</p>\
             <h2>Details</h2><p>Pure Rust conversion without disk re-reads.</p>\
             </body></html>";
@@ -200,8 +200,26 @@ mod tests {
         assert!(enriched.markdown.starts_with("---\n"));
         assert!(!enriched.markdown.contains("alice@example.com"));
         assert!(enriched.markdown.contains("[REDACTED_EMAIL]"));
-        assert_eq!(enriched.pii_report.total_redactions, 1);
+        assert!(enriched.pii_report.total_redactions >= 2);
+        assert_eq!(
+            enriched.metadata.title.as_deref(),
+            Some("Spec [REDACTED_EMAIL]")
+        );
+        assert_eq!(
+            parsed.metadata.title.as_deref(),
+            Some("Spec alice@example.com")
+        );
         assert!(!enriched.chunks.is_empty());
         assert_eq!(enriched.elapsed_ms, 1);
+    }
+
+    #[test]
+    fn inspect_does_not_redact_metadata() {
+        let html = b"<!doctype html><html><head><title>Keep inspect@example.com</title></head><body><p>Hello</p></body></html>";
+        let info = inspect_bytes(html, None).unwrap();
+        assert_eq!(
+            info.metadata.title.as_deref(),
+            Some("Keep inspect@example.com")
+        );
     }
 }

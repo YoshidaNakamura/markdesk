@@ -59,9 +59,9 @@ online or offline event.
 ## Enforcement
 
 Instances of abusive, harassing, or otherwise unacceptable behavior may be
-reported to the community leaders responsible for enforcement via a private
-report on GitHub (`https://github.com/YoshidaNakamura/markdesk/security/advisories/new`)
-or by contacting the repository maintainer (`@YoshidaNakamura`).
+reported to the community leaders responsible for enforcement by contacting
+the repository maintainer (`@YoshidaNakamura`). GitHub private vulnerability
+reporting is not enabled on this repository yet.
 All complaints will be reviewed and investigated promptly and fairly.
 
 All community leaders are obligated to respect the privacy and security of the

@@ -2,6 +2,33 @@
 
 All notable changes to MarkDesk are documented in this file.
 
+## [v0.2.0] - Unreleased
+
+This is an unpublished `v0.2.0` candidate. It is not a GitHub Release.
+
+### Added
+- Console-free Windows GUI binary `markdesk-gui.exe` alongside the unified `markdesk` CLI/MCP/GUI binary.
+- Native packaging: Debian `.deb`, macOS `.app`/`.dmg` with a generated `.icns`, 1-line `install.sh` / `install.ps1`, and Homebrew formula rendering.
+- Desktop GUI brand icons, inline Find, cached in-memory reprocessing, and Export All for `.md` and `.json`.
+- Community health files: `CONTRIBUTING.md`, `SECURITY.md`, `CODE_OF_CONDUCT.md`, issue forms, and a pull request template.
+
+### Fixed
+- `--redact-pii` now sanitizes document body, free-text metadata, and parser warnings before YAML/JSON/chunks are rendered. Cached parses stay raw.
+- Vietnamese CCCD/CMND values are redacted under explicit labels in prose, key/value rows, named Markdown table columns, and tab-delimited output, plus later standalone repeats of an ID already confirmed in the same document. Bare unrelated 9- or 12-digit numbers are left unchanged.
+- CLI and MCP batch reports sanitize display paths and error strings when redaction is on, without changing filesystem routing paths.
+- GUI option toggles recompute on a background worker before preview, copy, save, or export can use a stale result.
+- Export All no longer overwrites existing files, including case-only collisions.
+- Find Next/Prev scrolls the active match into view.
+- GUI worker threads catch panics so one bad file cannot kill the app.
+- Empty, NUL-containing, or unclosed `<script>`/`<style>`/`<noscript>` HTML inputs now fail consistently instead of succeeding with empty or leftover raw text. Recoverable unclosed heading/paragraph markup still converts.
+- Release artifact names come from locked Cargo metadata. A mismatched tag is rejected before publish. Checksums cover every artifact.
+- Debian packages install the existing 256px PNG. macOS bundles include a real `.icns`. Windows ZIPs always contain both `markdesk.exe` and `markdesk-gui.exe`.
+- `install.sh` no longer clears macOS quarantine or executes the macOS binary as a trust probe.
+
+### Documentation
+- README describes `markdesk-gui`, static Windows CRT, unsigned/unnotarized macOS trust flow, Debian/DMG artifacts, and honest PII/benchmark caveats.
+- Benchmark multipliers remain the published `v0.1.0` measurements and are not restated as remeasured `v0.2.0` figures.
+
 ## [v0.1.1] - 2026-12-30
 
 ### Fixed

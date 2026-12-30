@@ -217,14 +217,14 @@ main() {
   chmod 0755 "$STAGED_BIN"
   mv -f "$STAGED_BIN" "$DEST_BIN"
 
-  if [ "$OS_NAME" = "Darwin" ] && command -v xattr >/dev/null 2>&1; then
-    xattr -dr com.apple.quarantine "$DEST_BIN" 2>/dev/null || true
-    log "Cleared macOS quarantine attribute on ${DEST_BIN}."
-  fi
-
   log ""
   log "Installed MarkDesk to ${DEST_BIN}"
-  if "$DEST_BIN" --version >/dev/null 2>&1; then
+  log "Requested release: ${TAG}"
+  if [ "$OS_NAME" = "Darwin" ]; then
+    log "macOS builds are unsigned and unnotarized. Gatekeeper may block the first launch."
+    log "If macOS blocks the binary, open System Settings → Privacy & Security and choose Open Anyway."
+    log "This installer does not clear the quarantine attribute and does not execute the binary as a trust probe."
+  elif "$DEST_BIN" --version >/dev/null 2>&1; then
     log "Version: $("$DEST_BIN" --version)"
   fi
 

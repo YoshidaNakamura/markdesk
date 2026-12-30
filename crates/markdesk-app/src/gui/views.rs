@@ -829,9 +829,25 @@ fn render_active_document(
     };
 
     // Tab content
+    let scroll_to_match = state.find_scroll_requested;
     match state.view_mode {
-        ViewMode::Split => render_split_view(ui, res, cache, active_query, pal),
-        ViewMode::Raw => render_raw_pane(ui, &res.markdown, active_query, pal, "raw_full_scroll"),
+        ViewMode::Split => {
+            if render_split_view(ui, res, cache, active_query, pal, scroll_to_match) {
+                state.find_scroll_requested = false;
+            }
+        }
+        ViewMode::Raw => {
+            if render_raw_pane_with_scroll(
+                ui,
+                &res.markdown,
+                active_query,
+                pal,
+                "raw_full_scroll",
+                scroll_to_match,
+            ) {
+                state.find_scroll_requested = false;
+            }
+        }
         ViewMode::Rendered => {
             render_rendered_pane(ui, &res.raw_markdown, cache, pal, "rendered_full_scroll")
         }
@@ -860,7 +876,12 @@ fn render_find_bar(
         (ranges.len(), 0, 0)
     };
 
-    if raw_total == 0 || state.find_active_match >= raw_total {
+    let nav_total = if is_chunks_view {
+        chunk_hits_count
+    } else {
+        raw_total
+    };
+    if nav_total == 0 || state.find_active_match >= nav_total {
         state.find_active_match = 0;
     }
 
@@ -897,17 +918,18 @@ fn render_find_bar(
 
                 if state.find_query != prev_query {
                     state.find_active_match = 0;
+                    state.find_scroll_requested = true;
                 }
 
-                if resp.has_focus() && !is_chunks_view && raw_total > 0 {
+                if resp.has_focus() && nav_total > 0 {
                     let (enter_next, shift_enter_prev) = ui.ctx().input(|i| {
                         let enter = i.key_pressed(Key::Enter);
                         (enter && !i.modifiers.shift, enter && i.modifiers.shift)
                     });
                     if enter_next {
-                        state.step_find_match(raw_total, true);
+                        state.step_find_match(nav_total, true);
                     } else if shift_enter_prev {
-                        state.step_find_match(raw_total, false);
+                        state.step_find_match(nav_total, false);
                     }
                 }
 
@@ -921,6 +943,7 @@ fn render_find_bar(
                     pal,
                 ) {
                     state.find_active_match = 0;
+                    state.find_scroll_requested = true;
                 }
 
                 // Live match count badge
@@ -939,29 +962,33 @@ fn render_find_bar(
                                 pal.accent,
                             );
                         }
-                    } else if raw_total == 0 {
+                    } else if nav_total == 0 {
                         pill_badge(ui, "0 matches", pal.danger_soft, pal.danger);
                     } else {
-                        pill_badge(
-                            ui,
-                            &format!("{} / {} matches", state.find_active_match + 1, raw_total),
-                            pal.accent_soft,
-                            pal.accent,
-                        );
+                        let count_label = if is_chunks_view {
+                            format!(
+                                "{} / {} chunks · {chunk_match_total} matches",
+                                state.find_active_match + 1,
+                                chunk_hits_count
+                            )
+                        } else {
+                            format!("{} / {} matches", state.find_active_match + 1, raw_total)
+                        };
+                        pill_badge(ui, &count_label, pal.accent_soft, pal.accent);
 
                         if ui
                             .small_button("‹")
                             .on_hover_text("Previous match (Shift+Enter)")
                             .clicked()
                         {
-                            state.step_find_match(raw_total, false);
+                            state.step_find_match(nav_total, false);
                         }
                         if ui
                             .small_button("›")
                             .on_hover_text("Next match (Enter)")
                             .clicked()
                         {
-                            state.step_find_match(raw_total, true);
+                            state.step_find_match(nav_total, true);
                         }
                     }
 
@@ -1056,14 +1083,16 @@ fn render_split_view(
     cache: &mut CommonMarkCache,
     active_query: Option<(&str, bool, usize)>,
     pal: &Palette,
-) {
+    scroll_to_match: bool,
+) -> bool {
     let total_w = ui.available_width();
     let total_h = ui.available_height().max(180.0);
 
     if total_w < 620.0 {
         render_rendered_pane(ui, &res.raw_markdown, cache, pal, "split_narrow_scroll");
-        return;
+        return false;
     }
+    let mut scrolled = false;
 
     let gap = 12.0;
     let half_w = ((total_w - gap) * 0.5).max(200.0);
@@ -1082,7 +1111,14 @@ fn render_split_view(
                         .color(pal.text_muted),
                 );
                 ui.add_space(4.0);
-                render_raw_pane(ui, &res.markdown, active_query, pal, "split_raw_scroll");
+                scrolled = render_raw_pane_with_scroll(
+                    ui,
+                    &res.markdown,
+                    active_query,
+                    pal,
+                    "split_raw_scroll",
+                    scroll_to_match,
+                );
             },
         );
 
@@ -1101,15 +1137,18 @@ fn render_split_view(
             },
         );
     });
+    scrolled
 }
 
-fn render_raw_pane(
+fn render_raw_pane_with_scroll(
     ui: &mut egui::Ui,
     markdown: &str,
     active_query: Option<(&str, bool, usize)>,
     pal: &Palette,
     scroll_id: &str,
-) {
+    scroll_to_match: bool,
+) -> bool {
+    let mut scrolled = false;
     egui::Frame::new()
         .fill(pal.bg_surface)
         .stroke(Stroke::new(1.0, pal.border))
@@ -1120,30 +1159,33 @@ fn render_raw_pane(
                 .id_salt(scroll_id)
                 .auto_shrink([false, false])
                 .show(ui, |ui| {
-                    let mut text = markdown;
                     if let Some((query, case_sensitive, active_idx)) = active_query {
-                        let pal_copy = *pal;
-                        let mut layouter =
-                            |ui: &egui::Ui, buf: &dyn egui::TextBuffer, wrap_width: f32| {
-                                let job = build_highlighted_layout_job(
-                                    buf.as_str(),
-                                    query,
-                                    case_sensitive,
-                                    Some(active_idx),
-                                    wrap_width,
-                                    12.5,
-                                    &pal_copy,
-                                );
-                                ui.painter().layout_job(job)
-                            };
-                        ui.add(
-                            TextEdit::multiline(&mut text)
-                                .code_editor()
-                                .frame(egui::Frame::NONE)
-                                .desired_width(f32::INFINITY)
-                                .layouter(&mut layouter),
+                        let job = build_highlighted_layout_job(
+                            markdown,
+                            query,
+                            case_sensitive,
+                            Some(active_idx),
+                            ui.available_width(),
+                            12.5,
+                            pal,
                         );
+                        let galley = ui.painter().layout_job(job);
+                        let response = ui.label(galley.clone());
+                        if scroll_to_match {
+                            if let Some(rect) = active_match_rect(
+                                markdown,
+                                query,
+                                case_sensitive,
+                                active_idx,
+                                &galley,
+                                response.rect.min,
+                            ) {
+                                ui.scroll_to_rect(rect, Some(Align::Center));
+                                scrolled = true;
+                            }
+                        }
                     } else {
+                        let mut text = markdown;
                         ui.add(
                             TextEdit::multiline(&mut text)
                                 .code_editor()
@@ -1154,6 +1196,27 @@ fn render_raw_pane(
                     }
                 });
         });
+    scrolled
+}
+
+fn active_match_rect(
+    text: &str,
+    query: &str,
+    case_sensitive: bool,
+    active_idx: usize,
+    galley: &egui::Galley,
+    origin: egui::Pos2,
+) -> Option<egui::Rect> {
+    let ranges = find_match_ranges(text, query, case_sensitive);
+    let (start, _) = *ranges.get(active_idx)?;
+    let line = text[..start].bytes().filter(|b| *b == b'\n').count() as f32;
+    let row_height =
+        galley.rect.height() / (text.bytes().filter(|b| *b == b'\n').count() as f32 + 1.0);
+    let y = origin.y + line * row_height.max(14.0);
+    Some(egui::Rect::from_min_size(
+        egui::pos2(origin.x, y),
+        Vec2::new(galley.rect.width().max(8.0), row_height.max(14.0)),
+    ))
 }
 
 fn render_rendered_pane(
@@ -1261,14 +1324,27 @@ fn render_chunks_view(
         None
     };
 
+    let active_chunk = if filter_active {
+        visible_chunks
+            .get(state.find_active_match)
+            .map(|(idx, _)| *idx)
+    } else {
+        None
+    };
+    let scroll_to_match = state.find_scroll_requested;
+
     ScrollArea::vertical()
         .id_salt("rag_chunks_scroll")
         .auto_shrink([false, false])
         .show(ui, |ui| {
             for (chunk_idx, hit_count) in visible_chunks {
                 let chunk = &res.chunks[chunk_idx];
-                egui::Frame::new()
-                    .fill(pal.bg_surface)
+                let frame = egui::Frame::new()
+                    .fill(if active_chunk == Some(chunk_idx) {
+                        pal.accent_soft
+                    } else {
+                        pal.bg_surface
+                    })
                     .stroke(Stroke::new(1.0, pal.border))
                     .corner_radius(CornerRadius::same(9))
                     .inner_margin(Margin::symmetric(14, 12))
@@ -1365,6 +1441,10 @@ fn render_chunks_view(
                             );
                         }
                     });
+                if scroll_to_match && active_chunk == Some(chunk_idx) {
+                    ui.scroll_to_rect(frame.response.rect, Some(Align::Center));
+                    state.find_scroll_requested = false;
+                }
                 ui.add_space(8.0);
             }
         });

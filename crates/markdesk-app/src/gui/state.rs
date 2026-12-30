@@ -181,6 +181,19 @@ pub struct WorkbenchState {
     pub find_case_sensitive: bool,
     pub find_active_match: usize,
     pub find_focus_requested: bool,
+    pub find_scroll_requested: bool,
+    pub pending_reprocess: Vec<ReprocessJob>,
+}
+
+/// Background job that re-applies post-processing to a cached parse.
+#[derive(Debug, Clone)]
+pub struct ReprocessJob {
+    pub item_id: u64,
+    pub generation: u64,
+    pub options_rev: u64,
+    pub format: Format,
+    pub parsed: ParsedDocument,
+    pub elapsed_ms: u64,
 }
 
 impl Default for WorkbenchState {
@@ -211,6 +224,8 @@ impl WorkbenchState {
             find_case_sensitive: false,
             find_active_match: 0,
             find_focus_requested: false,
+            find_scroll_requested: false,
+            pending_reprocess: Vec::new(),
         }
     }
 
@@ -325,29 +340,29 @@ impl WorkbenchState {
         jobs
     }
 
-    /// Instantly re-apply post-processing (frontmatter, PII redaction, RAG chunking)
-    /// in memory across all items that already have a cached `ParsedDocument`.
-    /// Returns the number of cached items reprocessed.
-    pub fn reprocess_cached_all(&mut self) -> usize {
+    /// Mark cached items as converting and queue background reprocessing so option
+    /// toggles cannot leave a stale unredacted preview, copy, save, or export.
+    pub fn begin_reprocess_cached(&mut self) -> Vec<ReprocessJob> {
         self.options_rev += 1;
-        let opts = self.convert_options();
-        let mut reprocessed = 0usize;
-
+        let rev = self.options_rev;
+        let mut jobs = Vec::new();
         for item in &mut self.items {
-            let Some((format, parsed)) = item.parsed.as_ref() else {
+            let Some((format, parsed)) = item.parsed.clone() else {
                 continue;
             };
-            let started = Instant::now();
-            let mut res = markdesk_core::reprocess_parsed(parsed, *format, &opts, 0);
-            res.elapsed_ms = started.elapsed().as_millis() as u64;
             self.generation += 1;
             item.generation = self.generation;
-            item.format = res.format;
-            item.status = ItemStatus::Done(Box::new(res));
-            reprocessed += 1;
+            item.status = ItemStatus::Converting;
+            jobs.push(ReprocessJob {
+                item_id: item.id,
+                generation: item.generation,
+                options_rev: rev,
+                format,
+                parsed,
+                elapsed_ms: 0,
+            });
         }
-
-        reprocessed
+        jobs
     }
 
     /// Apply a completed background conversion result (ignoring stale generations).
@@ -365,28 +380,35 @@ impl WorkbenchState {
             if item.generation != msg.generation {
                 return;
             }
+            let initial_parse = item.parsed.is_none();
             match msg.outcome {
                 Ok(output) => {
-                    let final_result = if let Some(opts) = latest_opts.as_ref() {
-                        markdesk_core::reprocess_parsed(
-                            &output.parsed,
-                            output.format,
-                            opts,
-                            output.result.elapsed_ms,
-                        )
+                    item.format = output.format;
+                    item.parsed = Some((output.format, output.parsed.clone()));
+                    if latest_opts.is_some() {
+                        item.status = ItemStatus::Converting;
+                        self.pending_reprocess.push(ReprocessJob {
+                            item_id: item.id,
+                            generation: item.generation,
+                            options_rev: current_options_rev,
+                            format: output.format,
+                            parsed: output.parsed,
+                            elapsed_ms: output.result.elapsed_ms,
+                        });
                     } else {
-                        output.result
-                    };
-                    item.format = final_result.format;
-                    item.parsed = Some((output.format, output.parsed));
-                    item.status = ItemStatus::Done(Box::new(final_result));
+                        item.status = ItemStatus::Done(Box::new(output.result));
+                    }
                 }
                 Err(err) => {
-                    item.parsed = None;
+                    if initial_parse {
+                        item.parsed = None;
+                    }
                     item.status = ItemStatus::Failed(err);
                 }
             }
-            self.batch_done = (self.batch_done + 1).min(self.batch_total);
+            if initial_parse {
+                self.batch_done = (self.batch_done + 1).min(self.batch_total);
+            }
             if self.in_flight_count() == 0 {
                 self.batch_total = 0;
                 self.batch_done = 0;
@@ -496,6 +518,7 @@ impl WorkbenchState {
         } else {
             self.find_active_match = (self.find_active_match - 1).min(total - 1);
         }
+        self.find_scroll_requested = true;
     }
 }
 
@@ -640,17 +663,31 @@ pub fn unique_export_filename(
         .filter(|s| !s.is_empty())
         .unwrap_or("document");
     let base = format!("{stem}.{ext}");
-    if used.insert(base.clone()) {
+    if used.insert(base.to_lowercase()) {
         return base;
     }
     let mut n = 2usize;
     loop {
         let candidate = format!("{stem}_{n}.{ext}");
-        if used.insert(candidate.clone()) {
+        if used.insert(candidate.to_lowercase()) {
             return candidate;
         }
         n += 1;
     }
+}
+
+/// Return true when `dir` already contains `name` or a case-only collision.
+pub fn directory_has_case_insensitive_name(dir: &Path, name: &str) -> bool {
+    let target = name.to_lowercase();
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return false;
+    };
+    entries.filter_map(|entry| entry.ok()).any(|entry| {
+        entry
+            .file_name()
+            .to_str()
+            .is_some_and(|existing| existing.to_lowercase() == target)
+    })
 }
 
 #[cfg(test)]
@@ -790,14 +827,30 @@ mod tests {
         assert!(initial.chunks.is_empty());
         assert_eq!(initial.pii_report.total_redactions, 0);
 
-        // Toggle Frontmatter + Redact PII + ChunkPreset and reprocess instantaneously in memory.
+        // Toggle Frontmatter + Redact PII + ChunkPreset and reprocess from the cached parse.
         state.frontmatter = true;
         state.redact_pii = true;
         state.chunk_preset = ChunkPreset::Tokens256;
-        let count = state.reprocess_cached_all();
-        assert_eq!(count, 1);
+        let jobs = state.begin_reprocess_cached();
+        assert_eq!(jobs.len(), 1);
         assert_ne!(state.items[0].generation, gen_before);
-        assert_eq!(state.in_flight_count(), 0);
+        assert!(state.items[0].is_converting());
+        assert!(state.items[0].result().is_none());
+
+        let job = &jobs[0];
+        let opts = state.convert_options();
+        let result =
+            markdesk_core::reprocess_parsed(&job.parsed, job.format, &opts, job.elapsed_ms);
+        state.apply_worker_result(WorkerResult {
+            item_id: job.item_id,
+            generation: job.generation,
+            options_rev: job.options_rev,
+            outcome: Ok(ParsedWorkerOutput {
+                format: job.format,
+                parsed: job.parsed.clone(),
+                result,
+            }),
+        });
 
         let updated = state.items[0].result().expect("still done");
         assert!(updated.markdown.starts_with("---\n"));
@@ -825,14 +878,32 @@ mod tests {
         // User toggles Redact PII & Frontmatter while the worker is still running.
         state.frontmatter = true;
         state.redact_pii = true;
-        assert_eq!(state.reprocess_cached_all(), 0);
+        assert!(state.begin_reprocess_cached().is_empty());
 
-        // Worker completes with old options_rev; state must reprocess using latest options.
+        // Worker completes with old options_rev; preview must not keep the stale result.
         state.apply_worker_result(WorkerResult {
             item_id: jobs[0].item_id,
             generation: jobs[0].generation,
             options_rev: worker_rev,
             outcome: Ok(realistic_parsed_output(Format::Docx, &initial_opts)),
+        });
+        assert!(state.items[0].is_converting());
+        assert!(state.items[0].result().is_none());
+        assert_eq!(state.pending_reprocess.len(), 1);
+
+        let job = state.pending_reprocess.remove(0);
+        let opts = state.convert_options();
+        let result =
+            markdesk_core::reprocess_parsed(&job.parsed, job.format, &opts, job.elapsed_ms);
+        state.apply_worker_result(WorkerResult {
+            item_id: job.item_id,
+            generation: job.generation,
+            options_rev: job.options_rev,
+            outcome: Ok(ParsedWorkerOutput {
+                format: job.format,
+                parsed: job.parsed,
+                result,
+            }),
         });
 
         let res = state.items[0].result().expect("completed");
@@ -917,6 +988,7 @@ mod tests {
 
         state.step_find_match(3, true);
         assert_eq!(state.find_active_match, 1);
+        assert!(state.find_scroll_requested);
         state.step_find_match(3, false);
         assert_eq!(state.find_active_match, 0);
         state.step_find_match(3, false);
@@ -950,6 +1022,10 @@ mod tests {
         assert_eq!(
             unique_export_filename(Path::new("/a/report.docx"), "json", &mut used),
             "report.json"
+        );
+        assert_eq!(
+            unique_export_filename(Path::new("/c/Report.pdf"), "md", &mut used),
+            "Report_3.md"
         );
     }
 

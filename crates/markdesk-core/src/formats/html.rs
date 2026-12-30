@@ -8,16 +8,70 @@ use scraper::{ElementRef, Html, Selector};
 /// (`<script>`, `<style>`, `<noscript>`, `<nav>`, `<footer>`, `<aside>`).
 pub fn parse(bytes: &[u8], options: &ConvertOptions) -> Result<ParsedDocument> {
     if bytes.is_empty() {
-        return Ok(ParsedDocument {
-            markdown: String::new(),
-            metadata: DocumentMetadata::default(),
-            warnings: vec!["Empty HTML input".to_string()],
-        });
+        return Err(crate::error::MarkDeskError::parse(
+            "html",
+            "HTML input is empty",
+        ));
+    }
+    if bytes.contains(&0) {
+        return Err(crate::error::MarkDeskError::parse(
+            "html",
+            "HTML input contains NUL bytes and is unreadable",
+        ));
     }
 
     let charset = sniff_html_charset(bytes);
     let html_str = decode_text_with_charset(bytes, charset.as_deref());
+    if html_str.trim().is_empty() {
+        return Err(crate::error::MarkDeskError::parse(
+            "html",
+            "HTML input did not contain readable text",
+        ));
+    }
+    if let Some(tag) = unclosed_raw_text_tag(&html_str) {
+        return Err(crate::error::MarkDeskError::parse(
+            "html",
+            format!("HTML input has an unclosed <{tag}> element and is unreadable"),
+        ));
+    }
     Ok(parse_str(&html_str, options))
+}
+
+/// Detect unclosed `<script>`, `<style>`, or `<noscript>` tags. HTML5 recovery
+/// otherwise swallows the rest of the document as raw text, which MarkDesk then
+/// strips, producing a near-empty conversion with a successful exit.
+fn unclosed_raw_text_tag(html: &str) -> Option<&'static str> {
+    let lower = html.to_ascii_lowercase();
+    for tag in ["script", "style", "noscript"] {
+        let open = format!("<{tag}");
+        let close = format!("</{tag}");
+        let mut search_from = 0usize;
+        while let Some(rel) = lower[search_from..].find(&open) {
+            let start = search_from + rel;
+            let after = start + open.len();
+            match lower.as_bytes().get(after).copied() {
+                None | Some(b'>') | Some(b'/') | Some(b' ') | Some(b'\t') | Some(b'\n')
+                | Some(b'\r') => {}
+                _ => {
+                    search_from = after;
+                    continue;
+                }
+            }
+            let Some(gt_rel) = lower[start..].find('>') else {
+                return Some(tag);
+            };
+            let open_end = start + gt_rel + 1;
+            if lower[start..open_end].ends_with("/>") {
+                search_from = open_end;
+                continue;
+            }
+            let Some(close_rel) = lower[open_end..].find(&close) else {
+                return Some(tag);
+            };
+            search_from = open_end + close_rel + close.len();
+        }
+    }
+    None
 }
 
 /// Convert a decoded HTML/XHTML string into a `ParsedDocument`.
@@ -638,5 +692,22 @@ mod tests {
         let parsed = parse(html, &ConvertOptions::default()).unwrap();
         assert!(parsed.markdown.contains("Unclosed"));
         assert!(parsed.markdown.contains("Paragraph"));
+    }
+
+    #[test]
+    fn rejects_unreadable_html_inputs() {
+        let empty = parse(b"", &ConvertOptions::default()).unwrap_err();
+        assert!(empty.to_string().contains("empty"));
+
+        let nul = parse(b"<html>\0<body>secret</body>", &ConvertOptions::default()).unwrap_err();
+        assert!(nul.to_string().to_lowercase().contains("nul"));
+
+        let unclosed_style = parse(
+            b"<!DOCTYPE html><html><head><title>Broken HTML<style>body { color: red; }\n\
+              <body><h1>Visible heading</h1></body></html>",
+            &ConvertOptions::default(),
+        )
+        .unwrap_err();
+        assert!(unclosed_style.to_string().contains("unclosed <style>"));
     }
 }

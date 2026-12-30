@@ -98,10 +98,11 @@ if [ -z "$OUTPUT" ] && [ -z "$STAGE_ONLY" ]; then
   fi
 fi
 
-# Auto-discover an .icns icon if not explicitly provided.
+# Auto-discover or generate a real .icns from the existing PNG icon assets.
 if [ -z "$ICON" ]; then
   for candidate in \
     "${SCRIPT_DIR}/markdesk.icns" \
+    "${REPO_ROOT}/crates/markdesk-app/assets/icon/markdesk.icns" \
     "${REPO_ROOT}/crates/markdesk-app/assets/markdesk.icns" \
     "${REPO_ROOT}/crates/markdesk-app/assets/icon.icns"; do
     if [ -f "$candidate" ]; then
@@ -114,10 +115,29 @@ elif [ ! -f "$ICON" ]; then
   exit 1
 fi
 
+if [ -z "$ICON" ]; then
+  PNG_256="${REPO_ROOT}/crates/markdesk-app/assets/icon/markdesk-256.png"
+  PNG_512="${REPO_ROOT}/crates/markdesk-app/assets/icon/markdesk-512.png"
+  if [ ! -f "$PNG_256" ]; then
+    echo "Error: 256px icon asset not found: ${PNG_256}" >&2
+    exit 1
+  fi
+  GENERATED_ICNS="$(mktemp -t markdesk-icns.XXXXXX).icns"
+  python3 "${SCRIPT_DIR}/make-icns.py" \
+    --png-256 "$PNG_256" \
+    --png-512 "$PNG_512" \
+    --output "$GENERATED_ICNS"
+  ICON="$GENERATED_ICNS"
+fi
+
 TMP_WORK=""
+GENERATED_ICNS=""
 cleanup() {
   if [ -n "$TMP_WORK" ] && [ -d "$TMP_WORK" ]; then
     rm -rf "$TMP_WORK"
+  fi
+  if [ -n "$GENERATED_ICNS" ] && [ -f "$GENERATED_ICNS" ]; then
+    rm -f "$GENERATED_ICNS"
   fi
 }
 trap cleanup EXIT
@@ -144,11 +164,12 @@ chmod 0755 "${MACOS_DIR}/markdesk"
 
 printf 'APPL????' > "${CONTENTS_DIR}/PkgInfo"
 
-ICON_BLOCK=""
-if [ -n "$ICON" ]; then
-  cp "$ICON" "${RESOURCES_DIR}/markdesk.icns"
-  ICON_BLOCK=$'    <key>CFBundleIconFile</key>\n    <string>markdesk</string>'
+if [ -z "$ICON" ] || [ ! -f "$ICON" ]; then
+  echo "Error: macOS bundle requires a generated markdesk.icns icon." >&2
+  exit 1
 fi
+cp "$ICON" "${RESOURCES_DIR}/markdesk.icns"
+ICON_BLOCK=$'    <key>CFBundleIconFile</key>\n    <string>markdesk</string>'
 
 export PLIST_TEMPLATE PLIST_VERSION BUNDLE_VERSION ICON_BLOCK
 export PLIST_OUT="${CONTENTS_DIR}/Info.plist"

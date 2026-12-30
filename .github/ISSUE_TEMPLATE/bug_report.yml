@@ -28,7 +28,7 @@ body:
     attributes:
       label: MarkDesk Version
       description: Output of `markdesk --version` (or commit SHA if built from source).
-      placeholder: "e.g. markdesk 0.1.1"
+      placeholder: "e.g. markdesk 0.2.0"
     validations:
       required: true
 

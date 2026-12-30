@@ -7,7 +7,7 @@
 #     --version v0.2.0 \
 #     [--output dist/markdesk_0.2.0_amd64.deb] \
 #     [--output-dir dist] \
-#     [--icon path/to/markdesk.png] \
+#     [--icon path/to/markdesk-256.png] \
 #     [--arch amd64]
 
 set -euo pipefail
@@ -102,6 +102,8 @@ fi
 # Auto-discover a 256x256 PNG icon if not explicitly provided.
 if [ -z "$ICON" ]; then
   for candidate in \
+    "${REPO_ROOT}/crates/markdesk-app/assets/icon/markdesk-256.png" \
+    "${SCRIPT_DIR}/markdesk-256.png" \
     "${SCRIPT_DIR}/markdesk.png" \
     "${REPO_ROOT}/crates/markdesk-app/assets/markdesk.png" \
     "${REPO_ROOT}/crates/markdesk-app/assets/icon.png"; do
