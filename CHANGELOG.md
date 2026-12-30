@@ -10,6 +10,7 @@ This is an unpublished `v0.2.0` candidate. It is not a GitHub Release.
 - Console-free Windows GUI binary `markdesk-gui.exe` alongside the unified `markdesk` CLI/MCP/GUI binary.
 - Native packaging: Debian `.deb`, macOS `.app`/`.dmg` with a generated `.icns`, 1-line `install.sh` / `install.ps1`, and Homebrew formula rendering.
 - Desktop GUI brand icons, inline Find, cached in-memory reprocessing, and Export All for `.md` and `.json`.
+- New MarkDesk app icon and a simpler desktop chrome: logo plus Open / Add Folder / Export, with conversion options in a compact menu.
 - Community health files: `CONTRIBUTING.md`, `SECURITY.md`, `CODE_OF_CONDUCT.md`, issue forms, and a pull request template.
 
 ### Fixed

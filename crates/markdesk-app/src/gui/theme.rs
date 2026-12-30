@@ -304,7 +304,7 @@ pub fn accent_button(ui: &mut egui::Ui, label: &str, pal: &Palette) -> egui::Res
     )
 }
 
-/// Render a toggleable toolbar chip (used for Frontmatter / Redact PII).
+/// Render a toggleable chip (used for Find case sensitivity).
 pub fn toggle_chip(
     ui: &mut egui::Ui,
     active: &mut bool,
