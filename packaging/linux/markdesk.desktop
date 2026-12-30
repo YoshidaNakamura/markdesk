@@ -1,0 +1,14 @@
+[Desktop Entry]
+Version=1.0
+Type=Application
+Name=MarkDesk
+GenericName=Document to Markdown Converter
+Comment=Pure-Rust Office & PDF to Markdown Workbench — Native Desktop GUI, CLI, and MCP Server
+Exec=/usr/bin/markdesk gui %F
+Icon=markdesk
+Terminal=false
+Categories=Office;Utility;TextTools;
+Keywords=markdown;pdf;docx;xlsx;pptx;office;converter;rag;mcp;
+MimeType=application/pdf;application/vnd.openxmlformats-officedocument.wordprocessingml.document;application/vnd.openxmlformats-officedocument.spreadsheetml.sheet;application/vnd.ms-excel;application/vnd.openxmlformats-officedocument.presentationml.presentation;application/vnd.oasis.opendocument.text;application/vnd.oasis.opendocument.spreadsheet;application/epub+zip;text/html;text/csv;text/tab-separated-values;
+StartupNotify=true
+StartupWMClass=MarkDesk
