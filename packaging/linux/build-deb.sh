@@ -154,7 +154,7 @@ Installed-Size: ${INSTALLED_SIZE}
 Maintainer: Duc Minh Nguyen <YoshidaNakamura@users.noreply.github.com>
 Homepage: https://github.com/YoshidaNakamura/markdesk
 Depends: libc6 (>= 2.35)
-Recommends: libgtk-3-0, libgl1, libxkbcommon0
+Recommends: libgtk-3-0, libgl1, libxkbcommon0, libxkbcommon-x11-0, libwayland-client0, libx11-6, libxcb1, xdg-desktop-portal, xdg-desktop-portal-gtk
 Description: Pure-Rust Office & PDF to Markdown Workbench
  MarkDesk converts Office documents (DOCX, XLSX, PPTX, ODT, ODS), PDFs,
  EPUBs, HTML, and CSV/TSV files into clean AI/RAG-ready Markdown or JSON

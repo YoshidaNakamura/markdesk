@@ -291,7 +291,7 @@ fn re_national_id_vn() -> &'static Regex {
     static RE: OnceLock<Regex> = OnceLock::new();
     RE.get_or_init(|| {
         Regex::new(
-            r"(?i)\b((?:CCCD|CMND|Căn\s+cước(?:\s+công\s+dân)?|Số\s+CCCD|Số\s+CMND|National\s+ID|Citizen\s+ID|ID\s*(?:No\.?|Number)?)\s*[:|#\t-]?\s*)(\d{12}|\d{9})\b",
+            r"(?i)\b((?:CCCD|CMND|Căn\s+cước(?:\s+công\s+dân)?|Số\s+CCCD|Số\s+CMND|National\s+ID|Citizen\s+ID|ID\s*(?:No\.?|Number))\s*[:|#\t-]?\s*)(\d{12}|\d{9})\b",
         )
         .expect("valid Vietnamese national ID regex")
     })
@@ -1958,6 +1958,25 @@ Bare invoice: 123456789012\n";
         let (bare_redacted, bare_report) = redact_pii(bare);
         assert!(bare_redacted.contains("079095012345"));
         assert_eq!(bare_report.count(PiiKind::NationalId), 0);
+    }
+
+    #[test]
+    fn redact_pii_does_not_treat_generic_id_or_invoice_id_as_cccd() {
+        let prose = "ID: 123456789012\nInvoice ID: 123456789012\nCCCD: 079095012345\n";
+        let (redacted, report) = redact_pii(prose);
+        assert!(redacted.contains("ID: 123456789012"));
+        assert!(redacted.contains("Invoice ID: 123456789012"));
+        assert!(!redacted.contains("079095012345"));
+        assert!(redacted.contains("CCCD: [REDACTED_ID]"));
+        assert_eq!(report.count(PiiKind::NationalId), 1);
+
+        let table = "\
+| Name | ID | Invoice ID |\n\
+| --- | --- | --- |\n\
+| An | 123456789012 | 123456789012 |\n";
+        let (table_redacted, table_report) = redact_pii(table);
+        assert!(table_redacted.contains("123456789012"));
+        assert_eq!(table_report.count(PiiKind::NationalId), 0);
     }
 
     #[test]

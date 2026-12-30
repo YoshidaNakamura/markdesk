@@ -6,8 +6,8 @@ use crate::gui::theme::{
     accent_button, format_badge_colors, pill_badge, toggle_chip, Palette, ThemeMode,
 };
 use eframe::egui::{
-    self, text::LayoutJob, Align, Align2, Color32, CornerRadius, FontId, Id, Key, Layout, Margin,
-    Order, RichText, ScrollArea, Sense, Stroke, StrokeKind, TextEdit, TextFormat, Vec2,
+    self, text::LayoutJob, Align, Align2, Color32, CornerRadius, FontId, Id, Key, Label, Layout,
+    Margin, Order, RichText, ScrollArea, Sense, Stroke, StrokeKind, TextEdit, TextFormat, Vec2,
 };
 use egui_commonmark::{CommonMarkCache, CommonMarkViewer};
 use markdesk_core::{ConversionResult, Format};
@@ -244,10 +244,13 @@ pub fn render_status_bar(ui: &mut egui::Ui, state: &WorkbenchState, pal: &Palett
                 }
 
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    ui.label(
-                        RichText::new("• Offline · Pure Rust")
-                            .size(11.5)
-                            .color(pal.teal),
+                    ui.add(
+                        Label::new(
+                            RichText::new("• Offline · Pure Rust")
+                                .size(11.5)
+                                .color(pal.teal),
+                        )
+                        .extend(),
                     );
                 });
             });

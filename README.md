@@ -30,7 +30,7 @@
 
 **MarkDesk** converts Office documents, PDFs, e-books, spreadsheets, and web pages into clean, AI/RAG-ready Markdown or structured JSON — **100% offline**, with **zero Python, Pandoc, or LibreOffice dependencies**.
 
-- **CLI, MCP, and Desktop GUI**: Launch `markdesk` with no arguments for the **native drag-and-drop Desktop GUI** (`eframe`/`egui`), invoke subcommands for a **parallel multi-threaded CLI** (`rayon`), or run `markdesk mcp` as a **stdio MCP Server**. Windows releases also ship a console-free `markdesk-gui.exe`.
+- **CLI, MCP, and Desktop GUI**: Launch `markdesk` with no arguments for the **native drag-and-drop Desktop GUI** (`eframe`/`egui`), invoke subcommands for a **parallel multi-threaded CLI** (`rayon`), or run `markdesk mcp` as a **stdio MCP Server**. The published **`v0.1.1`** Windows zip ships a single `markdesk.exe`. A console-free `markdesk-gui.exe` is part of the unpublished **`v0.2.0`** candidate.
 - **Built for AI & RAG Pipelines**: Prepends structured YAML frontmatter, estimates token budgets instantly, splits heading-aware RAG chunks with optional overlap, and runs **offline PII redaction** locally in memory before documents ever touch a cloud LLM.
 - **First-Class Vietnamese & Unicode/CJK Support**: Uses pure-Rust `pdf_oxide` for natural reading-order PDF extraction and embeds SIL OFL Unicode fonts (`Noto Sans` & `JetBrains Mono`) in the desktop workbench so Vietnamese diacritics render cleanly across Windows, macOS, and Linux.
 - **Compact & Self-Contained**: **22.16 MiB** (`23,234,464` bytes, LTO + stripped release binary on `x86_64-unknown-linux-gnu`) containing the Desktop GUI, embedded fonts, pure-Rust parsers for 12 formats, parallel CLI, and MCP Server with zero external runtimes.
@@ -87,7 +87,7 @@ MarkDesk includes deterministic, zero-network post-processing tailored for LLM p
 - **YAML Frontmatter (`--frontmatter`)**: Prepends structured metadata (`format`, `source`, `title`, `author`, `language`, format-specific counts such as `pages`, `sheets`, or `slides`, `words`, `tokens`, `pii_redacted`, and `converted_at`).
 - **Instant Token Counting**: Estimates BPE token budgets locally for English, Vietnamese diacritics, numbers, and CJK in the GUI status bar, CLI output, and JSON payloads.
 - **Heading-Aware RAG Chunking (`--chunks` / `--chunk-max-tokens` / `--chunk-overlap`)**: Splits long documents along Markdown heading boundaries (`#`–`######`) under a configurable token ceiling while keeping fenced code blocks intact and recording `heading_path`, `char_start`, and `char_end`.
-- **Offline PII Redaction (`--redact-pii`)**: Locally redacts API keys & secrets (`[REDACTED_SECRET]`), email addresses (`[REDACTED_EMAIL]`), Luhn-validated credit card numbers (`[REDACTED_CARD]`), labelled Vietnamese CCCD/CMND values and US SSNs (`[REDACTED_ID]`), IPv4 addresses (`[REDACTED_IP]`), and international/Vietnamese/US phone numbers (`[REDACTED_PHONE]`). Redaction covers the Markdown body, free-text metadata, and parser warnings. It is regex/Luhn based, not a certified DLP control: bare 9- or 12-digit numbers are not treated as CCCD/CMND unless an explicit label, named table column, or previously confirmed ID in the same document identifies them. `inspect` / `inspect_document` do not redact.
+- **Offline PII Redaction (`--redact-pii`)**: Locally redacts API keys & secrets (`[REDACTED_SECRET]`), email addresses (`[REDACTED_EMAIL]`), Luhn-validated credit card numbers (`[REDACTED_CARD]`), labelled Vietnamese CCCD/CMND values and US SSNs (`[REDACTED_ID]`), IPv4 addresses (`[REDACTED_IP]`), and international/Vietnamese/US phone numbers (`[REDACTED_PHONE]`). Redaction covers the Markdown body, free-text metadata, and parser warnings. It is regex/Luhn based, not a certified DLP control: bare 9- or 12-digit numbers, a generic `ID` label, and `Invoice ID` are not treated as CCCD/CMND unless an explicit CCCD/CMND/national-ID label, named table column, or previously confirmed ID in the same document identifies them. `inspect` / `inspect_document` do not redact.
 
 ---
 
@@ -110,16 +110,20 @@ irm https://raw.githubusercontent.com/YoshidaNakamura/markdesk/main/packaging/in
 
 > **Note**: The one-line install scripts and native desktop packages (`.dmg`, `.deb`) are part of the unpublished **`v0.2.0`** candidate. Until that version is published, use the current GitHub Releases or Cargo below.
 
-### Pre-built Releases (Desktop Bundles & Portable Archives)
+### Pre-built Releases (current published `v0.1.1`)
 
-Download the latest package or portable archive for your platform from [GitHub Releases](https://github.com/YoshidaNakamura/markdesk/releases):
+The latest published release is **`v0.1.1`**. Its GitHub assets are portable archives plus `SHA256SUMS.txt` only: no `.dmg`, no `.deb`, and the Windows zip contains `markdesk.exe` alone.
 
-| Platform | Target | Formats on GitHub Releases |
+Download the current package for your platform from [GitHub Releases](https://github.com/YoshidaNakamura/markdesk/releases):
+
+| Platform | Target | Published `v0.1.1` assets |
 | :--- | :--- | :--- |
-| **macOS (Apple Silicon)** | `aarch64-apple-darwin` | `.dmg` (planned for `v0.2.0`), `.tar.gz` |
-| **macOS (Intel)** | `x86_64-apple-darwin` | `.dmg` (planned for `v0.2.0`), `.tar.gz` |
-| **Linux (x86_64)** | `x86_64-unknown-linux-gnu` | `.deb` (planned for `v0.2.0`), `.tar.gz` |
-| **Windows (x86_64)** | `x86_64-pc-windows-msvc` | `.zip` with `markdesk.exe` and `markdesk-gui.exe` |
+| **macOS (Apple Silicon)** | `aarch64-apple-darwin` | `.tar.gz` |
+| **macOS (Intel)** | `x86_64-apple-darwin` | `.tar.gz` |
+| **Linux (x86_64)** | `x86_64-unknown-linux-gnu` | `.tar.gz` |
+| **Windows (x86_64)** | `x86_64-pc-windows-msvc` | `.zip` with `markdesk.exe` |
+
+The unpublished **`v0.2.0`** candidate adds `.dmg` / `.deb` packages and a Windows zip that contains both `markdesk.exe` and `markdesk-gui.exe`. Those artifacts are not on the current GitHub Release.
 
 Verify release downloads against the published `SHA256SUMS.txt`:
 
@@ -144,11 +148,11 @@ cargo install --git https://github.com/YoshidaNakamura/markdesk markdesk-app
 
 ### 1. Desktop GUI
 
-Double-click `markdesk` or launch it from a terminal with no arguments (or pass files to preload via `markdesk gui <files...>`). On Windows, prefer `markdesk-gui.exe` for a console-free desktop launch:
+Double-click `markdesk` or launch it from a terminal with no arguments (or pass files to preload via `markdesk gui <files...>`). Published **`v0.1.1`** Windows builds use `markdesk.exe` for both CLI and GUI. The unpublished **`v0.2.0`** candidate also ships console-free `markdesk-gui.exe` for a desktop shortcut that does not open a console:
 
 ```bash
 markdesk
-# Windows desktop shortcut target:
+# Unpublished v0.2.0 Windows candidate shortcut target:
 # markdesk-gui.exe
 ```
 
@@ -374,9 +378,9 @@ cargo build --release
 
 ## Notes & Known Limitations
 
-- **Windows SmartScreen, GUI binary & CRT**: Pre-built Windows binaries are unsigned portable `.zip` executables containing both `markdesk.exe` (CLI/MCP/GUI) and console-free `markdesk-gui.exe`. On first launch, Windows Defender SmartScreen may show a warning — choose **More info → Run anyway**. Release builds link the MSVC CRT statically (`+crt-static`), so a separate Visual C++ Redistributable is not required.
-- **macOS Gatekeeper & Minimum OS**: Pre-built macOS binaries and `.dmg` bundles require **macOS 11+** and are unsigned/un-notarized. Browser downloads carry `com.apple.quarantine`. MarkDesk does **not** clear that attribute automatically. If Gatekeeper blocks launch, use **System Settings → Privacy & Security → Open Anyway**, or Control-click the app and choose **Open**. Advanced users who understand the risk can clear quarantine themselves; the installer will not do it for you.
-- **Linux Runtime Dependencies**: Pre-built Linux binaries are compiled on Ubuntu 22.04 (**glibc ≥ 2.35**, compatible with Ubuntu 22.04/24.04/26.04 and Debian 12/13). CLI and MCP modes only require standard C/math libraries (`libc`, `libm`, `libgcc_s`); launching the Desktop GUI dynamically loads OpenGL, X11 or Wayland, `libxkbcommon`, and GTK3 / `xdg-desktop-portal` for native file dialogs.
+- **Windows SmartScreen, GUI binary & CRT**: The published **`v0.1.1`** Windows asset is an unsigned portable `.zip` containing `markdesk.exe` only. Double-clicking it opens a console alongside the GUI. On first launch, Windows Defender SmartScreen may show a warning — choose **More info → Run anyway**. That published build needs the Microsoft Visual C++ Redistributable (`VCRUNTIME140.dll`) on clean Windows installs. The unpublished **`v0.2.0`** candidate zip adds console-free `markdesk-gui.exe` and links the MSVC CRT statically (`+crt-static`).
+- **macOS Gatekeeper & Minimum OS**: Published **`v0.1.1`** macOS assets are unsigned/un-notarized `.tar.gz` binaries and require **macOS 11+**. Browser downloads carry `com.apple.quarantine`. If Gatekeeper blocks launch, use **System Settings → Privacy & Security → Open Anyway**, or Control-click the binary and choose **Open**. The unpublished **`v0.2.0`** candidate also builds `.dmg` / `.app` bundles; those are not on the current GitHub Release. MarkDesk does **not** clear quarantine automatically.
+- **Linux Runtime Dependencies**: Pre-built Linux binaries are compiled on Ubuntu 22.04 (**glibc ≥ 2.35**, compatible with Ubuntu 22.04/24.04/26.04 and Debian 12/13). CLI and MCP modes only require standard C/math libraries (`libc`, `libm`, `libgcc_s`). The Desktop GUI needs GTK 3, OpenGL, `libxkbcommon`, and `libxkbcommon-x11` on X11 sessions. Native file dialogs, including Export All, need `xdg-desktop-portal` and a desktop backend such as `xdg-desktop-portal-gtk`. The unpublished **`v0.2.0`** Debian package lists those GUI libraries in `Recommends`.
 - **Scanned / Image-Only PDFs**: MarkDesk extracts embedded text streams directly without OCR; scanned image-only PDFs will produce empty or minimal text until processed with an external OCR tool.
 - **Encrypted / Password-Protected Files**: Password-protected Office documents and encrypted PDFs are not supported and return a clean error.
 - **CJK Display in Desktop GUI**: Embedded GUI fonts (`Noto Sans` & `JetBrains Mono`) provide full Vietnamese and Latin coverage without bundling a large CJK font. CJK documents are extracted accurately in CLI, Markdown, and JSON outputs, though CJK glyphs may appear as placeholder boxes inside the Desktop GUI preview pane.
