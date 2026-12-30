@@ -1,22 +1,27 @@
 use crate::gui::state::{
-    format_duration_ms, format_file_size, format_token_count, ChunkPreset, ItemStatus, QueueItem,
-    ViewMode, WorkbenchState,
+    find_match_ranges, format_duration_ms, format_file_size, format_token_count,
+    matching_chunk_matches, ChunkPreset, ItemStatus, QueueItem, ViewMode, WorkbenchState,
 };
 use crate::gui::theme::{
     accent_button, format_badge_colors, pill_badge, toggle_chip, Palette, ThemeMode,
 };
 use eframe::egui::{
-    self, Align, Align2, Color32, CornerRadius, FontId, Id, Layout, Margin, Order, RichText,
-    ScrollArea, Sense, Stroke, StrokeKind, TextEdit, Vec2,
+    self, text::LayoutJob, Align, Align2, Color32, CornerRadius, FontId, Id, Key, Layout, Margin,
+    Order, RichText, ScrollArea, Sense, Stroke, StrokeKind, TextEdit, TextFormat, Vec2,
 };
 use egui_commonmark::{CommonMarkCache, CommonMarkViewer};
 use markdesk_core::{ConversionResult, Format};
+
+/// Stable egui ID for the inline Find input so shortcut handling can check focus cleanly.
+pub const FIND_INPUT_ID: &str = "markdesk_inline_find_input";
 
 #[derive(Debug, Clone)]
 pub enum UiAction {
     PickFiles,
     PickFolder,
-    ExportAll,
+    ExportAllMarkdown,
+    ExportAllJson,
+    ReprocessOptions,
     ReconvertAll,
     ToggleTheme,
     ClearQueue,
@@ -78,7 +83,10 @@ pub fn render_top_toolbar(
                 ui.add_space(4.0);
 
                 // Primary file actions
-                if accent_button(ui, "+ Add Files", pal).clicked() {
+                if accent_button(ui, "+ Add Files", pal)
+                    .on_hover_text("Open document files to convert (Ctrl+O / Cmd+O)")
+                    .clicked()
+                {
                     actions.push(UiAction::PickFiles);
                 }
                 if ui.button("Add Folder").clicked() {
@@ -87,18 +95,27 @@ pub fn render_top_toolbar(
 
                 let has_completed = state.completed_count() > 0;
                 if ui
-                    .add_enabled(has_completed, egui::Button::new("Export All"))
+                    .add_enabled(has_completed, egui::Button::new("Export All (.md)"))
                     .on_hover_text("Export all converted documents to a directory as .md files")
                     .clicked()
                 {
-                    actions.push(UiAction::ExportAll);
+                    actions.push(UiAction::ExportAllMarkdown);
+                }
+                if ui
+                    .add_enabled(has_completed, egui::Button::new("Export All (.json)"))
+                    .on_hover_text(
+                        "Export all converted documents to a directory as full RAG .json files",
+                    )
+                    .clicked()
+                {
+                    actions.push(UiAction::ExportAllJson);
                 }
 
                 ui.add_space(4.0);
                 ui.separator();
                 ui.add_space(4.0);
 
-                // AI / RAG controls
+                // AI / RAG controls (instant in-memory reprocessing via cached ParsedDocument)
                 let mut options_changed = false;
 
                 if toggle_chip(
@@ -148,13 +165,13 @@ pub fn render_top_toolbar(
                 }
 
                 if options_changed && !state.items.is_empty() {
-                    actions.push(UiAction::ReconvertAll);
+                    actions.push(UiAction::ReprocessOptions);
                 }
 
                 let has_items = !state.items.is_empty();
                 if ui
                     .add_enabled(has_items, egui::Button::new("Re-convert"))
-                    .on_hover_text("Re-run conversion on all queued files")
+                    .on_hover_text("Re-read and re-convert all queued files from disk")
                     .clicked()
                 {
                     actions.push(UiAction::ReconvertAll);
@@ -539,7 +556,10 @@ fn render_empty_state(
                         let btn_group_w = 240.0;
                         let pad = ((ui.available_width() - btn_group_w) * 0.5).max(0.0);
                         ui.add_space(pad);
-                        if accent_button(ui, "  Open Files...  ", pal).clicked() {
+                        if accent_button(ui, "  Open Files...  ", pal)
+                            .on_hover_text("Open files (Ctrl+O / Cmd+O)")
+                            .clicked()
+                        {
                             actions.push(UiAction::PickFiles);
                         }
                         ui.add_space(8.0);
@@ -727,7 +747,7 @@ fn render_active_document(
         ui.add_space(8.0);
     }
 
-    // View mode segmented tabs
+    // View mode segmented tabs + right-aligned Find trigger
     ui.horizontal_wrapped(|ui| {
         for &mode in ViewMode::ALL {
             let active = state.view_mode == mode;
@@ -758,26 +778,283 @@ fn render_active_document(
                 state.view_mode = mode;
             }
         }
+
+        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            let find_active = state.find_open && state.view_mode.supports_find();
+            let (fill, fg, stroke) = if find_active {
+                (pal.accent_soft, pal.accent, Stroke::new(1.0, pal.accent))
+            } else {
+                (
+                    pal.bg_surface,
+                    pal.text_secondary,
+                    Stroke::new(1.0, pal.border),
+                )
+            };
+            if ui
+                .add(
+                    egui::Button::new(RichText::new("Find").size(12.0).strong().color(fg))
+                        .fill(fill)
+                        .stroke(stroke)
+                        .corner_radius(CornerRadius::same(7)),
+                )
+                .on_hover_text("Find in Raw Markdown & RAG Chunks (Ctrl+F / Cmd+F)")
+                .clicked()
+            {
+                if find_active {
+                    state.close_find();
+                } else {
+                    state.open_find();
+                }
+            }
+        });
     });
 
-    ui.add_space(10.0);
+    ui.add_space(8.0);
+
+    // Inline Find bar for Raw Markdown (Split/Raw) and RAG Chunks views
+    let active_query = if state.find_open && state.view_mode.supports_find() {
+        render_find_bar(ui, res, state, pal);
+        ui.add_space(8.0);
+        if state.find_query.is_empty() {
+            None
+        } else {
+            Some((
+                state.find_query.as_str(),
+                state.find_case_sensitive,
+                state.find_active_match,
+            ))
+        }
+    } else {
+        None
+    };
 
     // Tab content
     match state.view_mode {
-        ViewMode::Split => render_split_view(ui, res, cache, pal),
-        ViewMode::Raw => render_raw_pane(ui, &res.markdown, pal, "raw_full_scroll"),
+        ViewMode::Split => render_split_view(ui, res, cache, active_query, pal),
+        ViewMode::Raw => render_raw_pane(ui, &res.markdown, active_query, pal, "raw_full_scroll"),
         ViewMode::Rendered => {
             render_rendered_pane(ui, &res.raw_markdown, cache, pal, "rendered_full_scroll")
         }
-        ViewMode::Chunks => render_chunks_view(ui, res, pal, actions),
+        ViewMode::Chunks => render_chunks_view(ui, res, state, pal, actions),
         ViewMode::Metadata => render_metadata_view(ui, item, res, state, cached_json, pal, actions),
     }
+}
+
+fn render_find_bar(
+    ui: &mut egui::Ui,
+    res: &ConversionResult,
+    state: &mut WorkbenchState,
+    pal: &Palette,
+) {
+    let is_chunks_view = state.view_mode == ViewMode::Chunks;
+
+    let (raw_total, chunk_hits_count, chunk_match_total) = if state.find_query.is_empty() {
+        (0, 0, 0)
+    } else if is_chunks_view {
+        let matched =
+            matching_chunk_matches(&res.chunks, &state.find_query, state.find_case_sensitive);
+        let total_matches: usize = matched.iter().map(|(_, c)| *c).sum();
+        (0, matched.len(), total_matches)
+    } else {
+        let ranges = find_match_ranges(&res.markdown, &state.find_query, state.find_case_sensitive);
+        (ranges.len(), 0, 0)
+    };
+
+    if raw_total == 0 || state.find_active_match >= raw_total {
+        state.find_active_match = 0;
+    }
+
+    egui::Frame::new()
+        .fill(pal.bg_surface)
+        .stroke(Stroke::new(1.0, pal.accent))
+        .corner_radius(CornerRadius::same(8))
+        .inner_margin(Margin::symmetric(12, 7))
+        .show(ui, |ui| {
+            ui.horizontal_wrapped(|ui| {
+                ui.label(
+                    RichText::new("Find:")
+                        .size(12.0)
+                        .strong()
+                        .color(pal.text_secondary),
+                );
+
+                let prev_query = state.find_query.clone();
+                let resp = ui.add(
+                    TextEdit::singleline(&mut state.find_query)
+                        .id(Id::unique(FIND_INPUT_ID))
+                        .hint_text(if is_chunks_view {
+                            "Filter & highlight chunks..."
+                        } else {
+                            "Search raw Markdown..."
+                        })
+                        .desired_width(240.0),
+                );
+
+                if state.find_focus_requested {
+                    resp.request_focus();
+                    state.find_focus_requested = false;
+                }
+
+                if state.find_query != prev_query {
+                    state.find_active_match = 0;
+                }
+
+                if resp.has_focus() && !is_chunks_view && raw_total > 0 {
+                    let (enter_next, shift_enter_prev) = ui.ctx().input(|i| {
+                        let enter = i.key_pressed(Key::Enter);
+                        (enter && !i.modifiers.shift, enter && i.modifiers.shift)
+                    });
+                    if enter_next {
+                        state.step_find_match(raw_total, true);
+                    } else if shift_enter_prev {
+                        state.step_find_match(raw_total, false);
+                    }
+                }
+
+                // Case sensitivity toggle chip
+                if toggle_chip(
+                    ui,
+                    &mut state.find_case_sensitive,
+                    "Aa",
+                    pal.accent_soft,
+                    pal.accent,
+                    pal,
+                ) {
+                    state.find_active_match = 0;
+                }
+
+                // Live match count badge
+                if !state.find_query.is_empty() {
+                    if is_chunks_view {
+                        if chunk_hits_count == 0 {
+                            pill_badge(ui, "0 matches", pal.danger_soft, pal.danger);
+                        } else {
+                            pill_badge(
+                                ui,
+                                &format!(
+                                    "{chunk_hits_count}/{} chunks · {chunk_match_total} matches",
+                                    res.chunks.len()
+                                ),
+                                pal.accent_soft,
+                                pal.accent,
+                            );
+                        }
+                    } else if raw_total == 0 {
+                        pill_badge(ui, "0 matches", pal.danger_soft, pal.danger);
+                    } else {
+                        pill_badge(
+                            ui,
+                            &format!("{} / {} matches", state.find_active_match + 1, raw_total),
+                            pal.accent_soft,
+                            pal.accent,
+                        );
+
+                        if ui
+                            .small_button("‹")
+                            .on_hover_text("Previous match (Shift+Enter)")
+                            .clicked()
+                        {
+                            state.step_find_match(raw_total, false);
+                        }
+                        if ui
+                            .small_button("›")
+                            .on_hover_text("Next match (Enter)")
+                            .clicked()
+                        {
+                            state.step_find_match(raw_total, true);
+                        }
+                    }
+
+                    if ui.small_button("Clear").clicked() {
+                        state.find_query.clear();
+                        state.find_active_match = 0;
+                        state.find_focus_requested = true;
+                    }
+                }
+
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    if ui
+                        .add(
+                            egui::Button::new(
+                                RichText::new("×").size(14.0).color(pal.text_secondary),
+                            )
+                            .frame(false),
+                        )
+                        .on_hover_text("Close find bar (Esc)")
+                        .clicked()
+                    {
+                        state.close_find();
+                    }
+                    ui.label(
+                        RichText::new("Esc to close")
+                            .size(10.5)
+                            .color(pal.text_muted),
+                    );
+                });
+            });
+        });
+}
+
+fn build_highlighted_layout_job(
+    text: &str,
+    query: &str,
+    case_sensitive: bool,
+    active_match: Option<usize>,
+    wrap_width: f32,
+    font_size: f32,
+    pal: &Palette,
+) -> LayoutJob {
+    let mut job = LayoutJob::default();
+    job.wrap.max_width = wrap_width;
+
+    let normal_fmt = TextFormat {
+        font_id: FontId::monospace(font_size),
+        color: pal.text_primary,
+        ..Default::default()
+    };
+    let match_fmt = TextFormat {
+        font_id: FontId::monospace(font_size),
+        color: pal.text_primary,
+        background: pal.warning_soft,
+        ..Default::default()
+    };
+    let active_fmt = TextFormat {
+        font_id: FontId::monospace(font_size),
+        color: Color32::WHITE,
+        background: pal.accent,
+        ..Default::default()
+    };
+
+    let ranges = find_match_ranges(text, query, case_sensitive);
+    if ranges.is_empty() {
+        job.append(text, 0.0, normal_fmt);
+        return job;
+    }
+
+    let mut cursor = 0usize;
+    for (idx, (start, end)) in ranges.into_iter().enumerate() {
+        if start > cursor {
+            job.append(&text[cursor..start], 0.0, normal_fmt.clone());
+        }
+        let fmt = if active_match == Some(idx) {
+            active_fmt.clone()
+        } else {
+            match_fmt.clone()
+        };
+        job.append(&text[start..end], 0.0, fmt);
+        cursor = end;
+    }
+    if cursor < text.len() {
+        job.append(&text[cursor..], 0.0, normal_fmt);
+    }
+    job
 }
 
 fn render_split_view(
     ui: &mut egui::Ui,
     res: &ConversionResult,
     cache: &mut CommonMarkCache,
+    active_query: Option<(&str, bool, usize)>,
     pal: &Palette,
 ) {
     let total_w = ui.available_width();
@@ -805,7 +1082,7 @@ fn render_split_view(
                         .color(pal.text_muted),
                 );
                 ui.add_space(4.0);
-                render_raw_pane(ui, &res.markdown, pal, "split_raw_scroll");
+                render_raw_pane(ui, &res.markdown, active_query, pal, "split_raw_scroll");
             },
         );
 
@@ -826,7 +1103,13 @@ fn render_split_view(
     });
 }
 
-fn render_raw_pane(ui: &mut egui::Ui, markdown: &str, pal: &Palette, scroll_id: &str) {
+fn render_raw_pane(
+    ui: &mut egui::Ui,
+    markdown: &str,
+    active_query: Option<(&str, bool, usize)>,
+    pal: &Palette,
+    scroll_id: &str,
+) {
     egui::Frame::new()
         .fill(pal.bg_surface)
         .stroke(Stroke::new(1.0, pal.border))
@@ -838,13 +1121,37 @@ fn render_raw_pane(ui: &mut egui::Ui, markdown: &str, pal: &Palette, scroll_id: 
                 .auto_shrink([false, false])
                 .show(ui, |ui| {
                     let mut text = markdown;
-                    ui.add(
-                        TextEdit::multiline(&mut text)
-                            .code_editor()
-                            .frame(egui::Frame::NONE)
-                            .desired_width(f32::INFINITY)
-                            .font(FontId::monospace(12.5)),
-                    );
+                    if let Some((query, case_sensitive, active_idx)) = active_query {
+                        let pal_copy = *pal;
+                        let mut layouter =
+                            |ui: &egui::Ui, buf: &dyn egui::TextBuffer, wrap_width: f32| {
+                                let job = build_highlighted_layout_job(
+                                    buf.as_str(),
+                                    query,
+                                    case_sensitive,
+                                    Some(active_idx),
+                                    wrap_width,
+                                    12.5,
+                                    &pal_copy,
+                                );
+                                ui.painter().layout_job(job)
+                            };
+                        ui.add(
+                            TextEdit::multiline(&mut text)
+                                .code_editor()
+                                .frame(egui::Frame::NONE)
+                                .desired_width(f32::INFINITY)
+                                .layouter(&mut layouter),
+                        );
+                    } else {
+                        ui.add(
+                            TextEdit::multiline(&mut text)
+                                .code_editor()
+                                .frame(egui::Frame::NONE)
+                                .desired_width(f32::INFINITY)
+                                .font(FontId::monospace(12.5)),
+                        );
+                    }
                 });
         });
 }
@@ -875,6 +1182,7 @@ fn render_rendered_pane(
 fn render_chunks_view(
     ui: &mut egui::Ui,
     res: &ConversionResult,
+    state: &mut WorkbenchState,
     pal: &Palette,
     actions: &mut Vec<UiAction>,
 ) {
@@ -916,11 +1224,49 @@ fn render_chunks_view(
         return;
     }
 
+    let filter_active = state.find_open && !state.find_query.is_empty();
+    let visible_chunks: Vec<(usize, usize)> = if filter_active {
+        matching_chunk_matches(&res.chunks, &state.find_query, state.find_case_sensitive)
+    } else {
+        res.chunks.iter().enumerate().map(|(i, _)| (i, 0)).collect()
+    };
+
+    if filter_active && visible_chunks.is_empty() {
+        egui::Frame::new()
+            .fill(pal.bg_surface)
+            .stroke(Stroke::new(1.0, pal.border))
+            .corner_radius(CornerRadius::same(10))
+            .inner_margin(Margin::same(24))
+            .show(ui, |ui| {
+                ui.vertical_centered(|ui| {
+                    ui.label(
+                        RichText::new(format!("No RAG chunks match \"{}\"", state.find_query))
+                            .size(14.0)
+                            .strong()
+                            .color(pal.text_primary),
+                    );
+                    ui.add_space(10.0);
+                    if ui.button("Clear search").clicked() {
+                        state.find_query.clear();
+                        state.find_active_match = 0;
+                    }
+                });
+            });
+        return;
+    }
+
+    let query_snapshot = if filter_active {
+        Some((state.find_query.clone(), state.find_case_sensitive))
+    } else {
+        None
+    };
+
     ScrollArea::vertical()
         .id_salt("rag_chunks_scroll")
         .auto_shrink([false, false])
         .show(ui, |ui| {
-            for chunk in &res.chunks {
+            for (chunk_idx, hit_count) in visible_chunks {
+                let chunk = &res.chunks[chunk_idx];
                 egui::Frame::new()
                     .fill(pal.bg_surface)
                     .stroke(Stroke::new(1.0, pal.border))
@@ -941,6 +1287,17 @@ fn render_chunks_view(
                                 pal.bg_elevated,
                                 pal.teal,
                             );
+                            if hit_count > 0 {
+                                pill_badge(
+                                    ui,
+                                    &format!(
+                                        "{hit_count} {}",
+                                        if hit_count == 1 { "match" } else { "matches" }
+                                    ),
+                                    pal.warning_soft,
+                                    pal.warning,
+                                );
+                            }
                             ui.label(
                                 RichText::new(format!(
                                     "chars {}..{}",
@@ -974,14 +1331,39 @@ fn render_chunks_view(
                         ui.add_space(6.0);
 
                         let mut text = chunk.text.as_str();
-                        ui.add(
-                            TextEdit::multiline(&mut text)
-                                .code_editor()
-                                .frame(egui::Frame::NONE)
-                                .desired_width(f32::INFINITY)
-                                .desired_rows(3)
-                                .font(FontId::monospace(12.0)),
-                        );
+                        if let Some((ref query, case_sensitive)) = query_snapshot {
+                            let pal_copy = *pal;
+                            let mut layouter =
+                                |ui: &egui::Ui, buf: &dyn egui::TextBuffer, wrap_width: f32| {
+                                    let job = build_highlighted_layout_job(
+                                        buf.as_str(),
+                                        query,
+                                        case_sensitive,
+                                        None,
+                                        wrap_width,
+                                        12.0,
+                                        &pal_copy,
+                                    );
+                                    ui.painter().layout_job(job)
+                                };
+                            ui.add(
+                                TextEdit::multiline(&mut text)
+                                    .code_editor()
+                                    .frame(egui::Frame::NONE)
+                                    .desired_width(f32::INFINITY)
+                                    .desired_rows(3)
+                                    .layouter(&mut layouter),
+                            );
+                        } else {
+                            ui.add(
+                                TextEdit::multiline(&mut text)
+                                    .code_editor()
+                                    .frame(egui::Frame::NONE)
+                                    .desired_width(f32::INFINITY)
+                                    .desired_rows(3)
+                                    .font(FontId::monospace(12.0)),
+                            );
+                        }
                     });
                 ui.add_space(8.0);
             }
