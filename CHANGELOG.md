@@ -1,0 +1,38 @@
+# Changelog
+
+All notable changes to MarkDesk are documented in this file.
+
+## [v0.1.1] - 2026-12-30
+
+### Fixed
+- **Linux glibc compatibility**: Switched the `x86_64-unknown-linux-gnu` release builder from `ubuntu-latest` (glibc 2.43) to `ubuntu-22.04` (glibc 2.35) so the pre-built Linux binary runs out of the box on Ubuntu 22.04 LTS, Ubuntu 24.04 LTS, Ubuntu 26.04, Debian 12/13, and other modern Linux distributions.
+- **Linux Desktop clipboard persistence**: Kept the `arboard::Clipboard` instance alive on `MarkDeskApp` instead of dropping it immediately after copying, preventing copied Markdown/JSON from disappearing on bare X11/Wayland sessions without a clipboard manager.
+- **GUI Chunk selector label**: Fixed the toolbar chunk preset dropdown displaying `"Off tok"` when chunking is disabled (now cleanly displays `"Off"`).
+
+### Documentation & Packaging
+- Added `CHANGELOG.md` and configured automated release note extraction in GitHub Actions (`release.yml`).
+- Updated `README.md` with accurate YAML frontmatter fields (`tokens`, `pii_redacted`, `converted_at`), workspace test paths, Rust MSRV (`>= 1.95`), `cargo install --git` instructions, and platform caveats.
+- Added crates.io package metadata (`homepage`, `readme`, `keywords`, `categories`) and removed unused `libssl-dev` from Linux build prerequisites.
+
+### Quick Install & Platform Notes
+Verify downloads against `SHA256SUMS.txt`:
+
+```bash
+sha256sum -c SHA256SUMS.txt --ignore-missing
+```
+
+- **Windows (`x86_64-pc-windows-msvc.zip`)**: Unsigned portable executable — on first run, click **More info → Run anyway** if Windows Defender SmartScreen prompts. Double-clicking `markdesk.exe` also opens a console window alongside the GUI (single unified CLI + GUI binary). Requires the Microsoft Visual C++ 2015–2022 Redistributable (`VCRUNTIME140.dll`) on clean Windows installs.
+- **macOS (`aarch64-apple-darwin.tar.gz` / `x86_64-apple-darwin.tar.gz`)**: Requires macOS 11+. Binaries are unsigned/un-notarized — clear the download quarantine attribute before first run:
+  ```bash
+  xattr -dr com.apple.quarantine ./markdesk
+  ```
+- **Linux (`x86_64-unknown-linux-gnu.tar.gz`)**: Built on Ubuntu 22.04 (**glibc ≥ 2.35**). CLI and MCP modes require only `libc`/`libm`/`libgcc_s`; Desktop GUI mode dynamically loads OpenGL, X11 or Wayland, `libxkbcommon`, and GTK3 / `xdg-desktop-portal` for native file dialogs.
+
+## [v0.1.0] - 2026-12-30
+
+### Added
+- Initial public release of **MarkDesk** — a pure-Rust Office & PDF to AI/RAG Markdown workbench bundling Desktop GUI (`eframe`/`egui`), multi-threaded CLI (`clap` + `rayon`), and stdio JSON-RPC 2.0 MCP Server in a single offline binary.
+- Pure-Rust parsers with magic-byte + extension detection for `.docx`, `.xlsx`, `.xls`, `.xlsb`, `.ods`, `.pptx` (with speaker notes), `.pdf` (`pdf_oxide`), `.odt`, `.epub`, `.html`/`.htm`, `.csv`, and `.tsv`.
+- Built-in AI/RAG post-processing: YAML frontmatter, deterministic token estimation, heading-aware RAG chunking with configurable overlap, and offline PII redaction (emails, phone numbers, Luhn-validated credit cards, Vietnamese CCCD/CMND, US SSN, IPv4, API keys/tokens).
+- Native Desktop GUI with drag-and-drop, Dark/Light themes, Split/Raw/Rendered/RAG Chunks/Metadata views, and embedded Vietnamese Unicode fonts (`Noto Sans` & `JetBrains Mono`).
+- Cross-platform CI (`ubuntu-latest`, `macos-latest`, `windows-latest`) and multi-target release workflow.

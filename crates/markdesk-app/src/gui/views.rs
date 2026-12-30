@@ -125,8 +125,13 @@ pub fn render_top_toolbar(
 
                 ui.label(RichText::new("Chunks:").size(12.0).color(pal.text_muted));
                 let prev_preset = state.chunk_preset;
+                let selected_chunk_text = if state.chunk_preset == ChunkPreset::Off {
+                    "Off".to_string()
+                } else {
+                    format!("{} tok", state.chunk_preset.label())
+                };
                 egui::ComboBox::from_id_salt("chunk_tokens_combo")
-                    .selected_text(format!("{} tok", state.chunk_preset.label()))
+                    .selected_text(selected_chunk_text)
                     .width(84.0)
                     .show_ui(ui, |ui| {
                         for &preset in ChunkPreset::ALL {

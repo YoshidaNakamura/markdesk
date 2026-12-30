@@ -58,7 +58,7 @@ Formats are detected automatically using **magic bytes + file extension** fallba
 
 MarkDesk ships with built-in post-processing designed for LLM prompts, knowledge bases, and vector databases:
 
-- **YAML Frontmatter**: Prepends structured metadata (`source`, `format`, `words`, `estimated_tokens`, and format-specific counts such as pages, slides, or sheets).
+- **YAML Frontmatter**: Prepends structured metadata (`format`, `source`, `title`, `author`, `language`, format-specific counts such as `pages`, `sheets`, or `slides`, `words`, `tokens`, `pii_redacted`, and `converted_at`).
 - **Instant Token Counting**: Estimates token budgets immediately in both the GUI status bar and CLI/JSON outputs so you know whether a document fits your context window.
 - **Heading-Aware Chunking**: Splits long documents along Markdown heading boundaries (`#`–`######`) under a configurable token ceiling, preserving section context for RAG embeddings.
 - **Offline PII Redaction**: Strips emails, phone numbers, credit card numbers, and common API keys/tokens locally in memory before you copy Markdown into cloud LLMs.
@@ -88,7 +88,13 @@ Extract the binary and place `markdesk` (or `markdesk.exe`) on your `PATH`.
 
 ### From Source (Cargo)
 
+Requires **Rust >= 1.95** (`rustup update stable`):
+
 ```bash
+# Install directly from GitHub
+cargo install --git https://github.com/YoshidaNakamura/markdesk markdesk-app
+
+# Or build from a local checkout
 git clone https://github.com/YoshidaNakamura/markdesk.git
 cd markdesk
 cargo install --path crates/markdesk-app
@@ -273,11 +279,12 @@ MarkDesk is organized as a modular Cargo workspace:
 ```text
 markdesk/
 ├── Cargo.toml                  # Workspace root & size-optimized release profile (LTO, strip)
+├── CHANGELOG.md                # Version history & release notes
 ├── crates/
 │   ├── markdesk-core/          # Pure-Rust format detection, parsers, RAG post-processing, rayon batch
 │   ├── markdesk-mcp/           # Lightweight stdio JSON-RPC 2.0 MCP server
 │   └── markdesk-app/           # Unified `markdesk` binary (CLI via clap + Desktop GUI via eframe/egui)
-├── tests/                      # Auto-generated Office/PDF fixtures & end-to-end integration tests
+│       └── tests/              # End-to-end CLI & MCP integration tests (`e2e_integration.rs`)
 ├── benches/                    # Reproducible speed & throughput benchmark suite
 └── .github/workflows/          # Cross-platform CI and tag-driven multi-OS release builds
 ```
@@ -288,7 +295,7 @@ markdesk/
 
 ### Prerequisites
 
-- **Rust**: Stable toolchain via [rustup](https://rustup.rs/).
+- **Rust**: Stable toolchain **>= 1.95** via [rustup](https://rustup.rs/) (`rustup update stable`).
 - **Linux (Ubuntu/Debian)** GUI system libraries:
 
 ```bash
@@ -299,8 +306,7 @@ sudo apt-get update && sudo apt-get install -y \
   libxcb-shape0-dev \
   libxcb-xfixes0-dev \
   libxkbcommon-dev \
-  libfontconfig1-dev \
-  libssl-dev
+  libfontconfig1-dev
 ```
 
 ### Build, Lint, and Test
@@ -318,6 +324,20 @@ cargo test --workspace
 # Build optimized release binary
 cargo build --release
 ```
+
+---
+
+## Notes & Known Limitations
+
+- **Windows SmartScreen & Console**: Pre-built Windows binaries are unsigned portable `.zip` executables. On first launch, Windows Defender SmartScreen may show a warning — choose **More info → Run anyway** to run it. Because `markdesk.exe` is a unified CLI + Desktop GUI binary, double-clicking it also opens a console window alongside the GUI; clean Windows installs without the Microsoft Visual C++ 2015–2022 Redistributable may need it for `VCRUNTIME140.dll`.
+- **macOS Gatekeeper & Minimum OS**: Pre-built macOS binaries require **macOS 11+** and are unsigned/un-notarized raw executables inside `.tar.gz`. After extracting a browser download, clear the quarantine flag before running:
+  ```bash
+  xattr -dr com.apple.quarantine ./markdesk
+  ```
+- **Linux Runtime Dependencies**: Pre-built Linux binaries are compiled on Ubuntu 22.04 (**glibc ≥ 2.35**, compatible with Ubuntu 22.04/24.04/26.04 and Debian 12/13). CLI and MCP modes only require standard C/math libraries (`libc`, `libm`, `libgcc_s`); launching the Desktop GUI dynamically loads OpenGL, X11 or Wayland, `libxkbcommon`, and GTK3 / `xdg-desktop-portal` for native file dialogs.
+- **Scanned / Image-Only PDFs**: MarkDesk extracts embedded text streams directly without OCR; scanned image-only PDFs will produce empty or minimal text until processed with an external OCR tool.
+- **Encrypted / Password-Protected Files**: Password-protected Office documents and encrypted PDFs are not supported and return a clean error.
+- **CJK Display in Desktop GUI**: Embedded GUI fonts (`Noto Sans` & `JetBrains Mono`) provide full Vietnamese and Latin coverage without bundling a large CJK font. CJK documents are extracted accurately in CLI, Markdown, and JSON outputs, though CJK glyphs may appear as placeholder boxes inside the Desktop GUI preview pane.
 
 ---
 

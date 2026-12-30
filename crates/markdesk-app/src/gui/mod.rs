@@ -47,6 +47,7 @@ struct MarkDeskApp {
     initial_loaded: bool,
     cache: CommonMarkCache,
     cached_json: Option<(u64, u64, String)>,
+    clipboard: Option<arboard::Clipboard>,
     tx: mpsc::Sender<WorkerResult>,
     rx: mpsc::Receiver<WorkerResult>,
 }
@@ -60,6 +61,7 @@ impl MarkDeskApp {
             initial_loaded: false,
             cache: CommonMarkCache::default(),
             cached_json: None,
+            clipboard: None,
             tx,
             rx,
         }
@@ -137,11 +139,22 @@ impl MarkDeskApp {
     }
 
     fn copy_text(&mut self, ctx: &egui::Context, text: &str, label: &str) {
-        let arboard_ok = arboard::Clipboard::new()
-            .and_then(|mut cb| cb.set_text(text.to_owned()))
-            .is_ok();
+        if self.clipboard.is_none() {
+            self.clipboard = arboard::Clipboard::new().ok();
+        }
+        let arboard_ok = self
+            .clipboard
+            .as_mut()
+            .is_some_and(|cb| cb.set_text(text.to_owned()).is_ok());
         if !arboard_ok {
-            ctx.copy_text(text.to_owned());
+            self.clipboard = arboard::Clipboard::new().ok();
+            let retry_ok = self
+                .clipboard
+                .as_mut()
+                .is_some_and(|cb| cb.set_text(text.to_owned()).is_ok());
+            if !retry_ok {
+                ctx.copy_text(text.to_owned());
+            }
         }
         self.state.set_toast(label, false);
     }

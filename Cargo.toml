@@ -7,16 +7,19 @@ members = [
 ]
 
 [workspace.package]
-version = "0.1.0"
+version = "0.1.1"
 edition = "2021"
 license = "MIT"
 authors = ["MarkDesk Contributors"]
 repository = "https://github.com/YoshidaNakamura/markdesk"
+readme = "README.md"
 rust-version = "1.95"
+keywords = ["markdown", "pdf", "docx", "rag", "mcp"]
+categories = ["command-line-utilities", "text-processing", "parsing"]
 
 [workspace.dependencies]
-markdesk-core = { path = "crates/markdesk-core", version = "0.1.0" }
-markdesk-mcp = { path = "crates/markdesk-mcp", version = "0.1.0" }
+markdesk-core = { path = "crates/markdesk-core", version = "0.1.1" }
+markdesk-mcp = { path = "crates/markdesk-mcp", version = "0.1.1" }
 
 # Core conversion & utilities
 thiserror = "2.0"
