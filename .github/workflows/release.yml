@@ -7,14 +7,52 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
 
 env:
   CARGO_TERM_COLOR: always
 
 jobs:
+  metadata:
+    name: Resolve locked version
+    runs-on: ubuntu-22.04
+    outputs:
+      version: ${{ steps.meta.outputs.version }}
+      tag: ${{ steps.meta.outputs.tag }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Read locked Cargo metadata and validate tag
+        id: meta
+        shell: bash
+        run: |
+          set -euo pipefail
+          VERSION="$(python3 - <<'PY'
+          import tomllib
+          from pathlib import Path
+          data = tomllib.loads(Path("Cargo.toml").read_text(encoding="utf-8"))
+          print(data["workspace"]["package"]["version"])
+          PY
+          )"
+          if [[ ! "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "Error: workspace version '${VERSION}' is malformed." >&2
+            exit 1
+          fi
+          TAG="v${VERSION}"
+          echo "Locked workspace version: ${VERSION}"
+          if [[ "${GITHUB_REF}" == refs/tags/* ]]; then
+            if [[ "${GITHUB_REF_NAME}" != "$TAG" ]]; then
+              echo "Error: tag '${GITHUB_REF_NAME}' does not match locked Cargo version '${TAG}'." >&2
+              exit 1
+            fi
+          fi
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+
   build:
     name: Build (${{ matrix.target }})
+    needs: metadata
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -64,61 +102,105 @@ jobs:
         with:
           key: ${{ matrix.target }}
 
-      - name: Build release binary
-        run: cargo build --release --bin markdesk --target ${{ matrix.target }}
+      - name: Build release binaries
+        shell: bash
+        env:
+          TARGET: ${{ matrix.target }}
+        run: |
+          set -euo pipefail
+          cargo build --release --locked --bin markdesk --target "${TARGET}"
+          cargo build --release --locked --bin markdesk-gui --target "${TARGET}"
 
       - name: Package archive (Unix)
         if: matrix.archive == 'tar.gz'
         shell: bash
         env:
-          RAW_VERSION: ${{ github.ref_name }}
+          VERSION: ${{ needs.metadata.outputs.tag }}
           TARGET: ${{ matrix.target }}
         run: |
           set -euo pipefail
-          VERSION="${RAW_VERSION//\//-}"
           PKG_NAME="markdesk-${VERSION}-${TARGET}"
           STAGE_DIR="dist/${PKG_NAME}"
           mkdir -p "${STAGE_DIR}"
           cp "target/${TARGET}/release/markdesk" "${STAGE_DIR}/markdesk"
+          cp "target/${TARGET}/release/markdesk-gui" "${STAGE_DIR}/markdesk-gui"
           cp LICENSE README.md "${STAGE_DIR}/"
-          chmod +x "${STAGE_DIR}/markdesk"
+          chmod +x "${STAGE_DIR}/markdesk" "${STAGE_DIR}/markdesk-gui"
           tar -C dist -czf "dist/${PKG_NAME}.tar.gz" "${PKG_NAME}"
           rm -rf "${STAGE_DIR}"
+
+      - name: Package Debian .deb (Linux)
+        if: runner.os == 'Linux'
+        shell: bash
+        env:
+          VERSION: ${{ needs.metadata.outputs.version }}
+          TARGET: ${{ matrix.target }}
+        run: |
+          set -euo pipefail
+          bash packaging/linux/build-deb.sh \
+            --binary "target/${TARGET}/release/markdesk" \
+            --version "${VERSION}" \
+            --icon "crates/markdesk-app/assets/icon/markdesk-256.png" \
+            --output-dir dist
+
+      - name: Package macOS .app and .dmg
+        if: runner.os == 'macOS'
+        shell: bash
+        env:
+          VERSION: ${{ needs.metadata.outputs.tag }}
+          TARGET: ${{ matrix.target }}
+        run: |
+          set -euo pipefail
+          bash packaging/macos/build-dmg.sh \
+            --binary "target/${TARGET}/release/markdesk" \
+            --version "${VERSION}" \
+            --target "${TARGET}" \
+            --output "dist/MarkDesk-${VERSION}-${TARGET}.dmg"
 
       - name: Package archive (Windows)
         if: matrix.archive == 'zip'
         shell: pwsh
         env:
-          RAW_VERSION: ${{ github.ref_name }}
+          VERSION: ${{ needs.metadata.outputs.tag }}
           TARGET: ${{ matrix.target }}
         run: |
           $ErrorActionPreference = "Stop"
-          $Version = $env:RAW_VERSION -replace '/', '-'
-          $PkgName = "markdesk-$Version-$env:TARGET"
+          $PkgName = "markdesk-$env:VERSION-$env:TARGET"
           $StageDir = "dist/$PkgName"
           New-Item -ItemType Directory -Force -Path $StageDir | Out-Null
-          Copy-Item "target/$env:TARGET/release/markdesk.exe" "$StageDir/markdesk.exe"
+          $CliBin = "target/$env:TARGET/release/markdesk.exe"
+          $GuiBin = "target/$env:TARGET/release/markdesk-gui.exe"
+          if (-not (Test-Path $CliBin)) { throw "Missing $CliBin" }
+          if (-not (Test-Path $GuiBin)) { throw "Missing $GuiBin" }
+          Copy-Item $CliBin "$StageDir/markdesk.exe"
+          Copy-Item $GuiBin "$StageDir/markdesk-gui.exe"
           Copy-Item "LICENSE" "$StageDir/LICENSE"
           Copy-Item "README.md" "$StageDir/README.md"
           Compress-Archive -Path $StageDir -DestinationPath "dist/$PkgName.zip" -Force
           Remove-Item -Recurse -Force $StageDir
 
-      - name: Upload release archive
+      - name: Upload release artifacts
         uses: actions/upload-artifact@v4
         with:
           name: release-${{ matrix.target }}
-          path: dist/markdesk-*
+          path: |
+            dist/markdesk-*
+            dist/markdesk_*
+            dist/MarkDesk-*
           if-no-files-found: error
 
   publish:
     name: Publish GitHub Release
-    needs: build
-    runs-on: ubuntu-latest
+    needs: [metadata, build]
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-22.04
+    permissions:
+      contents: write
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Download all release archives
+      - name: Download all release artifacts
         uses: actions/download-artifact@v4
         with:
           path: dist
@@ -127,11 +209,51 @@ jobs:
 
       - name: Generate SHA256SUMS.txt
         shell: bash
+        env:
+          TAG: ${{ needs.metadata.outputs.tag }}
+          VERSION: ${{ needs.metadata.outputs.version }}
         run: |
           set -euo pipefail
           cd dist
-          sha256sum markdesk-* > SHA256SUMS.txt
+          EXPECTED=(
+            "markdesk-${TAG}-x86_64-unknown-linux-gnu.tar.gz"
+            "markdesk-${TAG}-aarch64-apple-darwin.tar.gz"
+            "markdesk-${TAG}-x86_64-apple-darwin.tar.gz"
+            "markdesk-${TAG}-x86_64-pc-windows-msvc.zip"
+            "markdesk_${VERSION}_amd64.deb"
+            "MarkDesk-${TAG}-aarch64-apple-darwin.dmg"
+            "MarkDesk-${TAG}-x86_64-apple-darwin.dmg"
+          )
+          missing=0
+          for file in "${EXPECTED[@]}"; do
+            if [ ! -f "$file" ]; then
+              echo "Error: missing release artifact: $file" >&2
+              missing=1
+            fi
+          done
+          if [ "$missing" -ne 0 ]; then
+            echo "dist contents:" >&2
+            ls -la >&2
+            exit 1
+          fi
+          LC_ALL=C sha256sum "${EXPECTED[@]}" | sort -k2 > SHA256SUMS.txt
+          if [ "$(wc -l < SHA256SUMS.txt)" -ne "${#EXPECTED[@]}" ]; then
+            echo "Error: SHA256SUMS.txt does not cover every artifact." >&2
+            exit 1
+          fi
           cat SHA256SUMS.txt
+
+      - name: Render Homebrew formula
+        shell: bash
+        env:
+          TAG_NAME: ${{ needs.metadata.outputs.tag }}
+        run: |
+          set -euo pipefail
+          python3 packaging/homebrew/render-formula.py \
+            --version "${TAG_NAME}" \
+            --checksums dist/SHA256SUMS.txt \
+            --output dist/markdesk.rb
+          cat dist/markdesk.rb
 
       - name: Upload checksums artifact
         uses: actions/upload-artifact@v4
@@ -139,11 +261,16 @@ jobs:
           name: release-checksums
           path: dist/SHA256SUMS.txt
 
+      - name: Upload rendered Homebrew formula artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: homebrew-formula
+          path: dist/markdesk.rb
+
       - name: Extract release notes from CHANGELOG.md
-        if: startsWith(github.ref, 'refs/tags/v')
         shell: bash
         env:
-          TAG_NAME: ${{ github.ref_name }}
+          TAG_NAME: ${{ needs.metadata.outputs.tag }}
         run: |
           set -euo pipefail
           python3 - <<'PY'
@@ -164,11 +291,13 @@ jobs:
           cat release-notes.md
 
       - name: Create GitHub Release
-        if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
           body_path: release-notes.md
           generate_release_notes: true
           files: |
-            dist/markdesk-*
+            dist/markdesk-*.tar.gz
+            dist/markdesk-*.zip
+            dist/markdesk_*.deb
+            dist/MarkDesk-*.dmg
             dist/SHA256SUMS.txt

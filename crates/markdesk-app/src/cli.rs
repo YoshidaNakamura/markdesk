@@ -334,6 +334,7 @@ fn run_batch(args: BatchArgs) -> Result<()> {
     };
 
     let quiet = args.quiet;
+    let redact_display = args.redact_pii;
     let stderr_lock = Mutex::new(());
     let report = markdesk_core::batch::convert_directory(&args.input_dir, &opts, |progress| {
         if quiet {
@@ -341,41 +342,52 @@ fn run_batch(args: BatchArgs) -> Result<()> {
         }
         let _guard = stderr_lock.lock().ok();
         let status = if progress.succeeded { "OK " } else { "ERR" };
+        let display_path = if redact_display {
+            markdesk_core::postprocess::sanitize_display_text(
+                &progress.current_file.display().to_string(),
+            )
+        } else {
+            progress.current_file.display().to_string()
+        };
         if let Some(err) = &progress.error {
+            let display_err = if redact_display {
+                markdesk_core::postprocess::sanitize_display_text(err)
+            } else {
+                err.clone()
+            };
             eprintln!(
                 "[{}/{}] {} {} ({})",
-                progress.completed,
-                progress.total,
-                status,
-                progress.current_file.display(),
-                err
+                progress.completed, progress.total, status, display_path, display_err
             );
         } else {
             eprintln!(
                 "[{}/{}] {} {}",
-                progress.completed,
-                progress.total,
-                status,
-                progress.current_file.display()
+                progress.completed, progress.total, status, display_path
             );
         }
     })?;
 
+    let display_report = if args.redact_pii {
+        markdesk_core::postprocess::sanitize_batch_report_for_display(&report)
+    } else {
+        report
+    };
+
     if args.json {
-        let json_text = serde_json::to_string_pretty(&report)
+        let json_text = serde_json::to_string_pretty(&display_report)
             .map_err(|e| MarkDeskError::Internal(e.to_string()))?;
         println!("{json_text}");
     } else {
         println!(
             "Processed {} files ({} succeeded, {} failed, {} skipped) | {} tokens | {} ms",
-            report.total_files,
-            report.succeeded,
-            report.failed,
-            report.skipped,
-            report.total_tokens,
-            report.elapsed_ms
+            display_report.total_files,
+            display_report.succeeded,
+            display_report.failed,
+            display_report.skipped,
+            display_report.total_tokens,
+            display_report.elapsed_ms
         );
-        for item in report.items.iter().filter(|i| !i.success) {
+        for item in display_report.items.iter().filter(|i| !i.success) {
             if let Some(err) = &item.error {
                 println!("  FAILED {}: {}", item.input_path.display(), err);
             }

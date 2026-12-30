@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Documentation & Quick Start
+    url: https://github.com/YoshidaNakamura/markdesk#readme
+    about: Read the README for install instructions, CLI flags, MCP client configs, and known limitations.
+  - name: Report a Security Vulnerability
+    url: https://github.com/YoshidaNakamura/markdesk/blob/main/SECURITY.md
+    about: Read SECURITY.md before filing a public issue. Do not attach confidential documents.

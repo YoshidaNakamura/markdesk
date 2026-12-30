@@ -1,8 +1,6 @@
-mod cli;
-mod gui;
-
 use clap::Parser;
-use cli::{Cli, Commands};
+use markdesk_app::cli::{self, Cli, Commands};
+use markdesk_app::gui;
 
 fn main() {
     let args = Cli::parse();

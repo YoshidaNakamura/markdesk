@@ -1,9 +1,11 @@
 use crate::types::{
-    ConversionResult, ConvertOptions, DocumentMetadata, Format, ParsedDocument, PiiKind, PiiReport,
-    RagChunk,
+    BatchReport, ConversionResult, ConvertOptions, DocumentMetadata, Format, ParsedDocument,
+    PiiKind, PiiReport, RagChunk,
 };
 use chrono::{SecondsFormat, Utc};
 use regex::Regex;
+use std::collections::HashSet;
+use std::path::PathBuf;
 use std::sync::OnceLock;
 
 /// Normalize whitespace, line endings, heading spacing, and excessive blank lines in Markdown
@@ -289,10 +291,315 @@ fn re_national_id_vn() -> &'static Regex {
     static RE: OnceLock<Regex> = OnceLock::new();
     RE.get_or_init(|| {
         Regex::new(
-            r"(?i)\b((?:CCCD|CMND|Căn\s+cước(?:\s+công\s+dân)?|Số\s+CCCD|Số\s+CMND|National\s+ID|Citizen\s+ID|ID\s*(?:No\.?|Number)?)\s*[:#-]?\s*)(\d{12}|\d{9})\b",
+            r"(?i)\b((?:CCCD|CMND|Căn\s+cước(?:\s+công\s+dân)?|Số\s+CCCD|Số\s+CMND|National\s+ID|Citizen\s+ID|ID\s*(?:No\.?|Number))\s*[:|#\t-]?\s*)(\d{12}|\d{9})\b",
         )
         .expect("valid Vietnamese national ID regex")
     })
+}
+
+fn re_standalone_national_id() -> &'static Regex {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    RE.get_or_init(|| {
+        Regex::new(r"\b(\d{12}|\d{9})\b").expect("valid standalone national ID regex")
+    })
+}
+
+fn is_national_id_label(label: &str) -> bool {
+    let normalized = label
+        .trim()
+        .trim_matches(|c: char| c == '|' || c == ':' || c == '#' || c == '-' || c == '*')
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .to_lowercase();
+    matches!(
+        normalized.as_str(),
+        "cccd"
+            | "cmnd"
+            | "số cccd"
+            | "so cccd"
+            | "số cmnd"
+            | "so cmnd"
+            | "căn cước"
+            | "can cuoc"
+            | "căn cước công dân"
+            | "can cuoc cong dan"
+            | "national id"
+            | "citizen id"
+            | "id no"
+            | "id no."
+            | "id number"
+    ) || normalized.contains("cccd")
+        || normalized.contains("cmnd")
+        || normalized.contains("căn cước")
+        || normalized.contains("can cuoc")
+        || normalized.contains("national id")
+        || normalized.contains("citizen id")
+}
+
+fn is_exact_national_id_digits(value: &str) -> bool {
+    let trimmed = value.trim();
+    (trimmed.len() == 9 || trimmed.len() == 12) && trimmed.bytes().all(|b| b.is_ascii_digit())
+}
+
+fn split_markdown_row(line: &str) -> Option<Vec<String>> {
+    let trimmed = line.trim();
+    if !trimmed.contains('|') {
+        return None;
+    }
+    let inner = trimmed.trim_matches('|');
+    Some(
+        inner
+            .split('|')
+            .map(|cell| cell.trim().to_string())
+            .collect(),
+    )
+}
+
+fn is_markdown_separator_row(cells: &[String]) -> bool {
+    !cells.is_empty()
+        && cells.iter().all(|cell| {
+            let t = cell.trim();
+            !t.is_empty() && t.chars().all(|c| c == '-' || c == ':' || c == ' ')
+        })
+}
+
+fn collect_confirmed_national_ids(text: &str, confirmed: &mut HashSet<String>) {
+    for caps in re_national_id_vn().captures_iter(text) {
+        if let Some(id) = caps.get(2) {
+            confirmed.insert(id.as_str().to_string());
+        }
+    }
+
+    let lines: Vec<&str> = text.lines().collect();
+    let mut idx = 0usize;
+    while idx < lines.len() {
+        if let Some(headers) = split_markdown_row(lines[idx]) {
+            if idx + 1 < lines.len() {
+                if let Some(sep) = split_markdown_row(lines[idx + 1]) {
+                    if is_markdown_separator_row(&sep) {
+                        let id_cols: Vec<usize> = headers
+                            .iter()
+                            .enumerate()
+                            .filter_map(|(col, header)| {
+                                if is_national_id_label(header) {
+                                    Some(col)
+                                } else {
+                                    None
+                                }
+                            })
+                            .collect();
+                        if !id_cols.is_empty() {
+                            let mut row = idx + 2;
+                            while row < lines.len() {
+                                let Some(cells) = split_markdown_row(lines[row]) else {
+                                    break;
+                                };
+                                if is_markdown_separator_row(&cells) {
+                                    break;
+                                }
+                                for col in &id_cols {
+                                    if let Some(value) = cells.get(*col) {
+                                        if is_exact_national_id_digits(value) {
+                                            confirmed.insert(value.trim().to_string());
+                                        }
+                                    }
+                                }
+                                row += 1;
+                            }
+                            idx = row;
+                            continue;
+                        }
+                    }
+                }
+            }
+        }
+
+        if lines[idx].contains('\t') {
+            let headers: Vec<&str> = lines[idx].split('\t').collect();
+            let id_cols: Vec<usize> = headers
+                .iter()
+                .enumerate()
+                .filter_map(|(col, header)| {
+                    if is_national_id_label(header) {
+                        Some(col)
+                    } else {
+                        None
+                    }
+                })
+                .collect();
+            if !id_cols.is_empty() {
+                let mut row = idx + 1;
+                while row < lines.len() && lines[row].contains('\t') {
+                    let cells: Vec<&str> = lines[row].split('\t').collect();
+                    for col in &id_cols {
+                        if let Some(value) = cells.get(*col) {
+                            if is_exact_national_id_digits(value) {
+                                confirmed.insert(value.trim().to_string());
+                            }
+                        }
+                    }
+                    row += 1;
+                }
+                idx = row;
+                continue;
+            }
+        }
+
+        idx += 1;
+    }
+}
+
+fn redact_structured_national_ids(
+    text: &str,
+    report: &mut PiiReport,
+    confirmed: &mut HashSet<String>,
+) -> String {
+    let mut lines: Vec<String> = text.split('\n').map(ToOwned::to_owned).collect();
+    let mut idx = 0usize;
+    while idx < lines.len() {
+        if let Some(headers) = split_markdown_row(&lines[idx]) {
+            if idx + 1 < lines.len() {
+                if let Some(sep) = split_markdown_row(&lines[idx + 1]) {
+                    if is_markdown_separator_row(&sep) {
+                        let id_cols: Vec<usize> = headers
+                            .iter()
+                            .enumerate()
+                            .filter_map(|(col, header)| {
+                                if is_national_id_label(header) {
+                                    Some(col)
+                                } else {
+                                    None
+                                }
+                            })
+                            .collect();
+                        if !id_cols.is_empty() {
+                            let mut row = idx + 2;
+                            while row < lines.len() {
+                                let Some(mut cells) = split_markdown_row(&lines[row]) else {
+                                    break;
+                                };
+                                if is_markdown_separator_row(&cells) {
+                                    break;
+                                }
+                                let mut changed = false;
+                                for col in &id_cols {
+                                    if let Some(value) = cells.get(*col) {
+                                        if is_exact_national_id_digits(value) {
+                                            confirmed.insert(value.trim().to_string());
+                                            cells[*col] =
+                                                PiiKind::NationalId.placeholder().to_string();
+                                            report.record(PiiKind::NationalId);
+                                            changed = true;
+                                        }
+                                    }
+                                }
+                                if changed {
+                                    let leading_pipe = lines[row].trim_start().starts_with('|');
+                                    let trailing_pipe = lines[row].trim_end().ends_with('|');
+                                    let mut rebuilt = cells.join(" | ");
+                                    if leading_pipe {
+                                        rebuilt = format!("| {rebuilt}");
+                                    }
+                                    if trailing_pipe {
+                                        rebuilt = format!("{rebuilt} |");
+                                    }
+                                    lines[row] = rebuilt;
+                                }
+                                row += 1;
+                            }
+                            idx = row;
+                            continue;
+                        }
+                    }
+                }
+            }
+        }
+
+        if lines[idx].contains('\t') {
+            let headers: Vec<String> = lines[idx].split('\t').map(ToOwned::to_owned).collect();
+            let id_cols: Vec<usize> = headers
+                .iter()
+                .enumerate()
+                .filter_map(|(col, header)| {
+                    if is_national_id_label(header) {
+                        Some(col)
+                    } else {
+                        None
+                    }
+                })
+                .collect();
+            if !id_cols.is_empty() {
+                let mut row = idx + 1;
+                while row < lines.len() && lines[row].contains('\t') {
+                    let mut cells: Vec<String> =
+                        lines[row].split('\t').map(ToOwned::to_owned).collect();
+                    let mut changed = false;
+                    for col in &id_cols {
+                        if let Some(value) = cells.get(*col) {
+                            if is_exact_national_id_digits(value) {
+                                confirmed.insert(value.trim().to_string());
+                                cells[*col] = PiiKind::NationalId.placeholder().to_string();
+                                report.record(PiiKind::NationalId);
+                                changed = true;
+                            }
+                        }
+                    }
+                    if changed {
+                        lines[row] = cells.join("\t");
+                    }
+                    row += 1;
+                }
+                idx = row;
+                continue;
+            }
+
+            // Two-column key/value TSV rows such as "CCCD\t079095012345".
+            let cells: Vec<&str> = lines[idx].split('\t').collect();
+            if cells.len() == 2
+                && is_national_id_label(cells[0])
+                && is_exact_national_id_digits(cells[1])
+            {
+                confirmed.insert(cells[1].trim().to_string());
+                lines[idx] = format!("{}\t{}", cells[0], PiiKind::NationalId.placeholder());
+                report.record(PiiKind::NationalId);
+            }
+        }
+
+        idx += 1;
+    }
+    lines.join("\n")
+}
+
+fn redact_confirmed_national_id_repeats(
+    text: &str,
+    report: &mut PiiReport,
+    confirmed: &HashSet<String>,
+) -> String {
+    if confirmed.is_empty() {
+        return text.to_string();
+    }
+    let mut out = String::with_capacity(text.len());
+    let mut last = 0usize;
+    let mut changed = false;
+    for caps in re_standalone_national_id().captures_iter(text) {
+        let full = caps.get(0).unwrap();
+        let id = caps.get(1).unwrap().as_str();
+        if !confirmed.contains(id) {
+            continue;
+        }
+        out.push_str(&text[last..full.start()]);
+        out.push_str(PiiKind::NationalId.placeholder());
+        report.record(PiiKind::NationalId);
+        last = full.end();
+        changed = true;
+    }
+    if changed {
+        out.push_str(&text[last..]);
+        out
+    } else {
+        text.to_string()
+    }
 }
 
 fn re_us_ssn() -> &'static Regex {
@@ -420,8 +727,22 @@ fn valid_us_ssn(area: &str, group: &str, serial: &str) -> bool {
 /// Detect and redact sensitive PII offline using compiled `OnceLock<Regex>` patterns.
 /// Ordering: ApiKey -> Email -> CreditCard (Luhn) -> NationalId -> IpAddress -> Phone.
 pub fn redact_pii(text: &str) -> (String, PiiReport) {
+    let mut confirmed = HashSet::new();
+    collect_confirmed_national_ids(text, &mut confirmed);
     let mut report = PiiReport::default();
-    let mut current = text.to_string();
+    let redacted = redact_pii_with_state(text, &mut report, &mut confirmed);
+    (redacted, report)
+}
+
+/// Redact PII in `text`, accumulating counts into `report` and confirmed national IDs
+/// into `confirmed`. Used so a document body, metadata, and warnings share one pass.
+pub fn redact_pii_with_state(
+    text: &str,
+    report: &mut PiiReport,
+    confirmed: &mut HashSet<String>,
+) -> String {
+    collect_confirmed_national_ids(text, confirmed);
+    let mut current = redact_structured_national_ids(text, report, confirmed);
 
     // 1a. Direct API keys & Bearer tokens
     {
@@ -631,7 +952,79 @@ pub fn redact_pii(text: &str) -> (String, PiiReport) {
         }
     }
 
-    (current, report)
+    current = redact_confirmed_national_id_repeats(&current, report, confirmed);
+    current
+}
+
+/// Sanitize free-text for logs, batch reports, and error strings without touching
+/// filesystem routing paths.
+pub fn sanitize_display_text(text: &str) -> String {
+    redact_pii(text).0
+}
+
+fn redact_optional_field(
+    value: &mut Option<String>,
+    report: &mut PiiReport,
+    confirmed: &mut HashSet<String>,
+) {
+    if let Some(text) = value.as_mut() {
+        *text = redact_pii_with_state(text, report, confirmed);
+    }
+}
+
+fn collect_metadata_national_ids(metadata: &DocumentMetadata, confirmed: &mut HashSet<String>) {
+    for value in [
+        metadata.title.as_deref(),
+        metadata.author.as_deref(),
+        metadata.subject.as_deref(),
+        metadata.created.as_deref(),
+        metadata.modified.as_deref(),
+        metadata.language.as_deref(),
+        metadata.source_name.as_deref(),
+    ]
+    .into_iter()
+    .flatten()
+    {
+        collect_confirmed_national_ids(value, confirmed);
+    }
+    for value in metadata.extra.values() {
+        collect_confirmed_national_ids(value, confirmed);
+    }
+}
+
+/// Redact free-text metadata fields in place.
+pub fn redact_metadata(
+    metadata: &mut DocumentMetadata,
+    report: &mut PiiReport,
+    confirmed: &mut HashSet<String>,
+) {
+    redact_optional_field(&mut metadata.title, report, confirmed);
+    redact_optional_field(&mut metadata.author, report, confirmed);
+    redact_optional_field(&mut metadata.subject, report, confirmed);
+    redact_optional_field(&mut metadata.created, report, confirmed);
+    redact_optional_field(&mut metadata.modified, report, confirmed);
+    redact_optional_field(&mut metadata.language, report, confirmed);
+    redact_optional_field(&mut metadata.source_name, report, confirmed);
+    for value in metadata.extra.values_mut() {
+        *value = redact_pii_with_state(value, report, confirmed);
+    }
+}
+
+/// Return a clone of `report` with display paths and error strings sanitized.
+/// Filesystem routing paths used to write outputs are left unchanged by callers.
+pub fn sanitize_batch_report_for_display(report: &BatchReport) -> BatchReport {
+    let mut sanitized = report.clone();
+    for item in &mut sanitized.items {
+        item.input_path = PathBuf::from(sanitize_display_text(&item.input_path.to_string_lossy()));
+        if let Some(output) = item.output_path.as_mut() {
+            *output = PathBuf::from(sanitize_display_text(&output.to_string_lossy()));
+        }
+        if let Some(error) = item.error.as_mut() {
+            *error = sanitize_display_text(error);
+        }
+        // Nested conversion payloads are already sanitized when redact_pii is on.
+    }
+    sanitized
 }
 
 // ---------------------------------------------------------------------------
@@ -1167,7 +1560,20 @@ pub fn apply_postprocessing(
 ) -> ConversionResult {
     let normalized = normalize_markdown(&parsed.markdown);
     let (body, pii_report) = if options.redact_pii {
-        redact_pii(&normalized)
+        let mut report = PiiReport::default();
+        let mut confirmed = HashSet::new();
+        collect_confirmed_national_ids(&normalized, &mut confirmed);
+        collect_metadata_national_ids(&parsed.metadata, &mut confirmed);
+        for warning in &parsed.warnings {
+            collect_confirmed_national_ids(warning, &mut confirmed);
+        }
+
+        let body = redact_pii_with_state(&normalized, &mut report, &mut confirmed);
+        redact_metadata(&mut parsed.metadata, &mut report, &mut confirmed);
+        for warning in &mut parsed.warnings {
+            *warning = redact_pii_with_state(warning, &mut report, &mut confirmed);
+        }
+        (body, report)
     } else {
         (normalized, PiiReport::default())
     };
@@ -1464,6 +1870,113 @@ Final summary paragraph.
         assert!(redacted.contains("1.2.3.4.5"));
         assert!(redacted.contains("999.1.2.3"));
         assert!(redacted.contains("v2.3.4.5"));
+    }
+
+    #[test]
+    fn apply_postprocessing_redacts_metadata_and_warnings() {
+        let parsed = ParsedDocument {
+            markdown: "Body contact: body@example.com\n".to_string(),
+            metadata: DocumentMetadata {
+                title: Some("Invoice for title@example.com".to_string()),
+                author: Some("author@example.com".to_string()),
+                subject: Some("Subject CCCD: 079095012345".to_string()),
+                created: Some("created by created@example.com".to_string()),
+                modified: Some("modified by modified@example.com".to_string()),
+                language: Some("vi".to_string()),
+                source_name: Some("source@example.com.html".to_string()),
+                extra: {
+                    let mut extra = std::collections::BTreeMap::new();
+                    extra.insert(
+                        "keywords".to_string(),
+                        "reach extra@example.com".to_string(),
+                    );
+                    extra
+                },
+                ..Default::default()
+            },
+            warnings: vec!["Parser saw warn@example.com".to_string()],
+        };
+        let opts = ConvertOptions {
+            frontmatter: true,
+            redact_pii: true,
+            ..Default::default()
+        };
+        let res = apply_postprocessing(parsed.clone(), Format::Html, &opts, 1);
+        assert!(!res.markdown.contains("title@example.com"));
+        assert!(!res.markdown.contains("author@example.com"));
+        assert!(!res.markdown.contains("body@example.com"));
+        assert_eq!(
+            res.metadata.title.as_deref(),
+            Some("Invoice for [REDACTED_EMAIL]")
+        );
+        assert_eq!(res.metadata.author.as_deref(), Some("[REDACTED_EMAIL]"));
+        assert!(res
+            .metadata
+            .subject
+            .as_deref()
+            .is_some_and(|s| s.contains("[REDACTED_ID]")));
+        assert_eq!(
+            res.metadata.extra.get("keywords").map(String::as_str),
+            Some("reach [REDACTED_EMAIL]")
+        );
+        assert_eq!(
+            res.warnings,
+            vec!["Parser saw [REDACTED_EMAIL]".to_string()]
+        );
+        assert!(res.pii_report.total_redactions >= 8);
+
+        // Cached ParsedDocument stays raw for later reprocessing.
+        assert_eq!(
+            parsed.metadata.title.as_deref(),
+            Some("Invoice for title@example.com")
+        );
+        assert!(parsed.markdown.contains("body@example.com"));
+    }
+
+    #[test]
+    fn redact_pii_handles_labelled_cccd_tables_and_repeats() {
+        let table = "\
+| Name | CCCD | Invoice |\n\
+| --- | --- | --- |\n\
+| An | 079095012345 | 123456789012 |\n\
+\n\
+Repeat later: 079095012345\n\
+Bare invoice: 123456789012\n";
+        let (redacted, report) = redact_pii(table);
+        assert!(redacted.contains("[REDACTED_ID]"));
+        assert!(!redacted.contains("079095012345"));
+        assert!(redacted.contains("123456789012"));
+        assert_eq!(report.count(PiiKind::NationalId), 2);
+
+        let tsv = "CCCD\tInvoice\n079095012345\t123456789012\n";
+        let (tsv_redacted, tsv_report) = redact_pii(tsv);
+        assert!(!tsv_redacted.contains("079095012345"));
+        assert!(tsv_redacted.contains("123456789012"));
+        assert_eq!(tsv_report.count(PiiKind::NationalId), 1);
+
+        let bare = "Order 079095012345 shipped";
+        let (bare_redacted, bare_report) = redact_pii(bare);
+        assert!(bare_redacted.contains("079095012345"));
+        assert_eq!(bare_report.count(PiiKind::NationalId), 0);
+    }
+
+    #[test]
+    fn redact_pii_does_not_treat_generic_id_or_invoice_id_as_cccd() {
+        let prose = "ID: 123456789012\nInvoice ID: 123456789012\nCCCD: 079095012345\n";
+        let (redacted, report) = redact_pii(prose);
+        assert!(redacted.contains("ID: 123456789012"));
+        assert!(redacted.contains("Invoice ID: 123456789012"));
+        assert!(!redacted.contains("079095012345"));
+        assert!(redacted.contains("CCCD: [REDACTED_ID]"));
+        assert_eq!(report.count(PiiKind::NationalId), 1);
+
+        let table = "\
+| Name | ID | Invoice ID |\n\
+| --- | --- | --- |\n\
+| An | 123456789012 | 123456789012 |\n";
+        let (table_redacted, table_report) = redact_pii(table);
+        assert!(table_redacted.contains("123456789012"));
+        assert_eq!(table_report.count(PiiKind::NationalId), 0);
     }
 
     #[test]

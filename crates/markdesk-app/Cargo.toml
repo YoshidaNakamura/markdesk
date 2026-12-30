@@ -11,9 +11,17 @@ keywords.workspace = true
 categories.workspace = true
 description = "MarkDesk unified Desktop GUI, multi-threaded CLI, and MCP Server binary"
 
+[lib]
+name = "markdesk_app"
+path = "src/lib.rs"
+
 [[bin]]
 name = "markdesk"
 path = "src/main.rs"
+
+[[bin]]
+name = "markdesk-gui"
+path = "src/bin/markdesk-gui.rs"
 
 [dependencies]
 markdesk-core.workspace = true
@@ -26,6 +34,9 @@ rfd.workspace = true
 arboard.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+
+[target.'cfg(windows)'.build-dependencies]
+winresource = "0.1"
 
 [dev-dependencies]
 zip.workspace = true

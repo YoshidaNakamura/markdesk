@@ -1,0 +1,60 @@
+name: Feature Request
+description: Propose a new document format, RAG/MCP capability, CLI option, or GUI improvement
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Have an idea to make **MarkDesk** better? Share the problem you are trying to solve and how you envision it working.
+        Keep in mind MarkDesk's core principles: **pure Rust, 100% offline by default, zero Python/LibreOffice/Pandoc runtime dependencies**.
+
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      description: Which part of MarkDesk does this feature relate to?
+      options:
+        - New Document Format Parser
+        - Desktop GUI (eframe / egui)
+        - CLI (`convert` / `batch` / `inspect`)
+        - MCP Server (`markdesk mcp`)
+        - AI / RAG Post-Processing (Frontmatter, Chunking, Token Estimation, PII Redaction)
+        - Packaging, Installers & Distribution
+        - Performance / Benchmarks
+        - Other
+    validations:
+      required: true
+
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem Statement & Use Case
+      description: What workflow or pain point does this solve?
+      placeholder: "When feeding legal contracts into Cursor via MCP, I need..."
+    validations:
+      required: true
+
+  - type: textarea
+    id: solution
+    attributes:
+      label: Proposed Solution
+      description: Describe the CLI flag, MCP tool/argument, GUI control, or output format you would like to see.
+    validations:
+      required: true
+
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives Considered
+      description: Have you tried any workarounds or alternative tools?
+    validations:
+      required: false
+
+  - type: textarea
+    id: pure_rust_notes
+    attributes:
+      label: Pure-Rust / Offline Notes (Optional)
+      description: If you know of pure-Rust crates or zero-dependency approaches that fit this feature, list them here.
+    validations:
+      required: false

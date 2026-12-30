@@ -297,7 +297,14 @@ fn handle_convert_document(args: &Value) -> ToolDispatch {
                 ToolDispatch::Result(tool_ok(result.markdown))
             }
         }
-        Err(err) => ToolDispatch::Result(tool_err(format!("Conversion failed: {err}"))),
+        Err(err) => {
+            let message = if redact_pii {
+                markdesk_core::postprocess::sanitize_display_text(&err.to_string())
+            } else {
+                err.to_string()
+            };
+            ToolDispatch::Result(tool_err(format!("Conversion failed: {message}")))
+        }
     }
 }
 
@@ -380,11 +387,25 @@ fn handle_batch_convert(args: &Value) -> ToolDispatch {
     };
 
     match markdesk_core::batch::convert_directory(dir_path, &opts, |_| {}) {
-        Ok(report) => match serde_json::to_string_pretty(&report) {
-            Ok(json_text) => ToolDispatch::Result(tool_ok(json_text)),
-            Err(e) => ToolDispatch::Result(tool_err(format!("Serialization error: {e}"))),
-        },
-        Err(err) => ToolDispatch::Result(tool_err(format!("Batch conversion failed: {err}"))),
+        Ok(report) => {
+            let display_report = if redact_pii {
+                markdesk_core::postprocess::sanitize_batch_report_for_display(&report)
+            } else {
+                report
+            };
+            match serde_json::to_string_pretty(&display_report) {
+                Ok(json_text) => ToolDispatch::Result(tool_ok(json_text)),
+                Err(e) => ToolDispatch::Result(tool_err(format!("Serialization error: {e}"))),
+            }
+        }
+        Err(err) => {
+            let message = if redact_pii {
+                markdesk_core::postprocess::sanitize_display_text(&err.to_string())
+            } else {
+                err.to_string()
+            };
+            ToolDispatch::Result(tool_err(format!("Batch conversion failed: {message}")))
+        }
     }
 }
 

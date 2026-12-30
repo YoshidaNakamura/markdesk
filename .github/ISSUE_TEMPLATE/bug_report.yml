@@ -1,0 +1,103 @@
+name: Bug Report
+description: Report a bug, crash, or unexpected conversion output in MarkDesk
+title: "[Bug]: "
+labels: ["bug", "triage"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thank you for reporting a bug in **MarkDesk**!
+        Please avoid uploading confidential documents or unredacted PII — sanitized minimal reproducers are ideal.
+
+  - type: dropdown
+    id: os
+    attributes:
+      label: Operating System
+      description: Which platform are you running MarkDesk on?
+      options:
+        - Linux (x86_64)
+        - macOS (Apple Silicon / arm64)
+        - macOS (Intel / x86_64)
+        - Windows (x86_64)
+        - Other
+    validations:
+      required: true
+
+  - type: input
+    id: version
+    attributes:
+      label: MarkDesk Version
+      description: Output of `markdesk --version` (or commit SHA if built from source).
+      placeholder: "e.g. markdesk 0.2.0"
+    validations:
+      required: true
+
+  - type: dropdown
+    id: mode
+    attributes:
+      label: Mode
+      description: Which MarkDesk mode triggered the issue?
+      options:
+        - Desktop GUI (`markdesk` / `markdesk gui`)
+        - CLI (`markdesk convert` / `batch` / `inspect` / `formats`)
+        - MCP Server (`markdesk mcp`)
+        - Rust Library (`markdesk-core` / `markdesk-mcp`)
+    validations:
+      required: true
+
+  - type: dropdown
+    id: format
+    attributes:
+      label: Document Format
+      description: Which input format was being processed?
+      options:
+        - PDF (.pdf)
+        - Word (.docx)
+        - Spreadsheets (.xlsx / .xls / .xlsb / .ods)
+        - PowerPoint (.pptx)
+        - OpenDocument Text (.odt)
+        - EPUB (.epub)
+        - HTML (.html / .htm / .xhtml)
+        - CSV / TSV (.csv / .tsv)
+        - Multiple formats / Not format-specific
+    validations:
+      required: true
+
+  - type: textarea
+    id: description
+    attributes:
+      label: Bug Description
+      description: Clearly describe what happened and what you expected to happen instead.
+      placeholder: "Expected Markdown table with 3 columns, but received..."
+    validations:
+      required: true
+
+  - type: textarea
+    id: repro
+    attributes:
+      label: Steps to Reproduce
+      description: Exact CLI command, MCP JSON-RPC payload, or GUI steps to reproduce the issue.
+      placeholder: |
+        1. Run `markdesk convert sample.pdf --frontmatter --redact-pii`
+        2. Observe error / unexpected output
+    validations:
+      required: true
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: Sanitized Sample Input, Output, or Error Logs
+      description: Paste stderr logs (with `RUST_BACKTRACE=1` if a panic occurred) or a sanitized minimal reproducer. Do NOT paste real secrets or personal data.
+      render: text
+    validations:
+      required: false
+
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Pre-submission Checklist
+      options:
+        - label: I have searched existing issues to make sure this is not a duplicate.
+          required: true
+        - label: I have confirmed that any attached sample or log contains no confidential information or unredacted PII.
+          required: true

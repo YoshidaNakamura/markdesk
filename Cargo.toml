@@ -7,7 +7,7 @@ members = [
 ]
 
 [workspace.package]
-version = "0.1.1"
+version = "0.2.0"
 edition = "2021"
 license = "MIT"
 authors = ["MarkDesk Contributors"]
@@ -18,8 +18,8 @@ keywords = ["markdown", "pdf", "docx", "rag", "mcp"]
 categories = ["command-line-utilities", "text-processing", "parsing"]
 
 [workspace.dependencies]
-markdesk-core = { path = "crates/markdesk-core", version = "0.1.1" }
-markdesk-mcp = { path = "crates/markdesk-mcp", version = "0.1.1" }
+markdesk-core = { path = "crates/markdesk-core", version = "0.2.0" }
+markdesk-mcp = { path = "crates/markdesk-mcp", version = "0.2.0" }
 
 # Core conversion & utilities
 thiserror = "2.0"
