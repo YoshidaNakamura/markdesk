@@ -64,8 +64,17 @@ jobs:
         with:
           key: ${{ matrix.target }}
 
-      - name: Build release binary
-        run: cargo build --release --bin markdesk --target ${{ matrix.target }}
+      - name: Build release binaries
+        shell: bash
+        env:
+          TARGET: ${{ matrix.target }}
+        run: |
+          set -euo pipefail
+          cargo build --release --bin markdesk --target "${TARGET}"
+          if [ "${RUNNER_OS}" = "Windows" ] && grep -qE 'name[[:space:]]*=[[:space:]]*"markdesk-gui"' crates/markdesk-app/Cargo.toml; then
+            echo "Building Windows GUI binary (markdesk-gui)..."
+            cargo build --release --bin markdesk-gui --target "${TARGET}"
+          fi
 
       - name: Package archive (Unix)
         if: matrix.archive == 'tar.gz'
@@ -85,6 +94,35 @@ jobs:
           tar -C dist -czf "dist/${PKG_NAME}.tar.gz" "${PKG_NAME}"
           rm -rf "${STAGE_DIR}"
 
+      - name: Package Debian .deb (Linux)
+        if: runner.os == 'Linux'
+        shell: bash
+        env:
+          RAW_VERSION: ${{ github.ref_name }}
+          TARGET: ${{ matrix.target }}
+        run: |
+          set -euo pipefail
+          VERSION="${RAW_VERSION//\//-}"
+          bash packaging/linux/build-deb.sh \
+            --binary "target/${TARGET}/release/markdesk" \
+            --version "${VERSION}" \
+            --output-dir dist
+
+      - name: Package macOS .app and .dmg
+        if: runner.os == 'macOS'
+        shell: bash
+        env:
+          RAW_VERSION: ${{ github.ref_name }}
+          TARGET: ${{ matrix.target }}
+        run: |
+          set -euo pipefail
+          VERSION="${RAW_VERSION//\//-}"
+          bash packaging/macos/build-dmg.sh \
+            --binary "target/${TARGET}/release/markdesk" \
+            --version "${VERSION}" \
+            --target "${TARGET}" \
+            --output "dist/MarkDesk-${VERSION}-${TARGET}.dmg"
+
       - name: Package archive (Windows)
         if: matrix.archive == 'zip'
         shell: pwsh
@@ -98,16 +136,23 @@ jobs:
           $StageDir = "dist/$PkgName"
           New-Item -ItemType Directory -Force -Path $StageDir | Out-Null
           Copy-Item "target/$env:TARGET/release/markdesk.exe" "$StageDir/markdesk.exe"
+          $GuiBin = "target/$env:TARGET/release/markdesk-gui.exe"
+          if (Test-Path $GuiBin) {
+            Copy-Item $GuiBin "$StageDir/markdesk-gui.exe"
+          }
           Copy-Item "LICENSE" "$StageDir/LICENSE"
           Copy-Item "README.md" "$StageDir/README.md"
           Compress-Archive -Path $StageDir -DestinationPath "dist/$PkgName.zip" -Force
           Remove-Item -Recurse -Force $StageDir
 
-      - name: Upload release archive
+      - name: Upload release artifacts
         uses: actions/upload-artifact@v4
         with:
           name: release-${{ matrix.target }}
-          path: dist/markdesk-*
+          path: |
+            dist/markdesk-*
+            dist/markdesk_*
+            dist/MarkDesk-*
           if-no-files-found: error
 
   publish:
@@ -118,7 +163,7 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Download all release archives
+      - name: Download all release artifacts
         uses: actions/download-artifact@v4
         with:
           path: dist
@@ -130,14 +175,40 @@ jobs:
         run: |
           set -euo pipefail
           cd dist
-          sha256sum markdesk-* > SHA256SUMS.txt
+          shopt -s nullglob
+          FILES=(markdesk-*.tar.gz markdesk-*.zip markdesk_*.deb MarkDesk-*.dmg)
+          if [ "${#FILES[@]}" -eq 0 ]; then
+            echo "Error: no release artifacts found in dist/." >&2
+            exit 1
+          fi
+          LC_ALL=C sha256sum "${FILES[@]}" | sort -k2 > SHA256SUMS.txt
           cat SHA256SUMS.txt
+
+      - name: Render Homebrew formula
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: bash
+        env:
+          TAG_NAME: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          python3 packaging/homebrew/render-formula.py \
+            --version "${TAG_NAME}" \
+            --checksums dist/SHA256SUMS.txt \
+            --output dist/markdesk.rb
+          cat dist/markdesk.rb
 
       - name: Upload checksums artifact
         uses: actions/upload-artifact@v4
         with:
           name: release-checksums
           path: dist/SHA256SUMS.txt
+
+      - name: Upload rendered Homebrew formula artifact
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: actions/upload-artifact@v4
+        with:
+          name: homebrew-formula
+          path: dist/markdesk.rb
 
       - name: Extract release notes from CHANGELOG.md
         if: startsWith(github.ref, 'refs/tags/v')
@@ -170,5 +241,8 @@ jobs:
           body_path: release-notes.md
           generate_release_notes: true
           files: |
-            dist/markdesk-*
+            dist/markdesk-*.tar.gz
+            dist/markdesk-*.zip
+            dist/markdesk_*.deb
+            dist/MarkDesk-*.dmg
             dist/SHA256SUMS.txt
