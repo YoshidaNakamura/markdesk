@@ -399,7 +399,12 @@ mod tests {
         let all = collect_supported_files(root, &BatchOptions::default()).unwrap();
         let names: Vec<String> = all
             .iter()
-            .map(|p| p.strip_prefix(root).unwrap().to_string_lossy().into_owned())
+            .map(|p| {
+                p.strip_prefix(root)
+                    .unwrap()
+                    .to_string_lossy()
+                    .replace('\\', "/")
+            })
             .collect();
         assert_eq!(names, vec!["a.docx", "b.pdf", "sub/c.csv"]);
 
@@ -414,7 +419,12 @@ mod tests {
         .unwrap();
         let shallow_names: Vec<String> = shallow
             .iter()
-            .map(|p| p.strip_prefix(root).unwrap().to_string_lossy().into_owned())
+            .map(|p| {
+                p.strip_prefix(root)
+                    .unwrap()
+                    .to_string_lossy()
+                    .replace('\\', "/")
+            })
             .collect();
         assert_eq!(shallow_names, vec!["a.docx", "b.pdf"]);
 
@@ -428,7 +438,7 @@ mod tests {
         )
         .unwrap();
         assert_eq!(filtered.len(), 1);
-        assert!(filtered[0].ends_with("sub/c.csv"));
+        assert!(filtered[0].ends_with(Path::new("sub").join("c.csv")));
 
         // Non-existent path errors cleanly
         let err = collect_supported_files(&root.join("does-not-exist"), &BatchOptions::default());
