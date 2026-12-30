@@ -1,0 +1,11 @@
+blank_issues_enabled: false
+contact_links:
+  - name: GitHub Discussions & Q&A
+    url: https://github.com/YoshidaNakamura/markdesk/discussions
+    about: Ask usage questions, share RAG/MCP workflows, or discuss ideas before opening an issue.
+  - name: Documentation & Quick Start
+    url: https://github.com/YoshidaNakamura/markdesk#readme
+    about: Read the README for install instructions, CLI flags, MCP client configs, and known limitations.
+  - name: Report a Security Vulnerability
+    url: https://github.com/YoshidaNakamura/markdesk/security/advisories/new
+    about: Privately report security vulnerabilities via GitHub Security Advisories instead of a public issue.
