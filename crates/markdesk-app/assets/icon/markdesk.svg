@@ -1,67 +1,21 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512" role="img" aria-label="MarkDesk">
   <defs>
-    <linearGradient id="bgGrad" x1="0%" y1="0%" x2="100%" y2="100%">
-      <stop offset="0%" stop-color="#0D1322"/>
-      <stop offset="52%" stop-color="#192344"/>
-      <stop offset="100%" stop-color="#2D2A78"/>
-    </linearGradient>
-    <radialGradient id="indigoGlow" cx="22%" cy="18%" r="62%">
-      <stop offset="0%" stop-color="#6366F1" stop-opacity="0.34"/>
-      <stop offset="100%" stop-color="#6366F1" stop-opacity="0"/>
-    </radialGradient>
-    <radialGradient id="tealGlow" cx="84%" cy="84%" r="55%">
-      <stop offset="0%" stop-color="#14B8A6" stop-opacity="0.24"/>
-      <stop offset="100%" stop-color="#14B8A6" stop-opacity="0"/>
-    </radialGradient>
-    <linearGradient id="sheetGrad" x1="0%" y1="0%" x2="100%" y2="100%">
-      <stop offset="0%" stop-color="#18223A"/>
-      <stop offset="100%" stop-color="#223154"/>
-    </linearGradient>
-    <linearGradient id="tealGrad" x1="0%" y1="0%" x2="100%" y2="100%">
-      <stop offset="0%" stop-color="#14B8A6"/>
-      <stop offset="100%" stop-color="#2DD4BF"/>
-    </linearGradient>
-    <linearGradient id="rimGrad" x1="0%" y1="0%" x2="100%" y2="100%">
-      <stop offset="0%" stop-color="#818CF8" stop-opacity="0.65"/>
-      <stop offset="50%" stop-color="#6366F1" stop-opacity="0.38"/>
-      <stop offset="100%" stop-color="#2DD4BF" stop-opacity="0.55"/>
+    <linearGradient id="barGrad" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#2DD4BF"/>
+      <stop offset="52%" stop-color="#3B82F6"/>
+      <stop offset="100%" stop-color="#6366F1"/>
     </linearGradient>
   </defs>
 
-  <!-- Outer rounded square tile -->
-  <rect x="16" y="16" width="480" height="480" rx="108" fill="url(#bgGrad)"/>
-  <rect x="16" y="16" width="480" height="480" rx="108" fill="url(#indigoGlow)"/>
-  <rect x="16" y="16" width="480" height="480" rx="108" fill="url(#tealGlow)"/>
-  <rect x="19" y="19" width="474" height="474" rx="105" fill="none" stroke="url(#rimGrad)" stroke-width="6"/>
+  <!-- Navy rounded-square app tile -->
+  <rect x="16" y="16" width="480" height="480" rx="108" fill="#071A3A"/>
 
-  <!-- Subtle sheet shadow -->
-  <path d="M 116 74 L 348 74 L 442 168 L 442 424 Q 442 458 408 458 L 116 458 Q 82 458 82 424 L 82 108 Q 82 74 116 74 Z"
-        fill="#060A14" fill-opacity="0.45"/>
+  <!-- White document with folded corner -->
+  <path d="M168 92 H292 L392 192 V392 Q392 428 356 428 H168 Q132 428 132 392 V128 Q132 92 168 92 Z"
+        fill="#FFFFFF"/>
+  <path d="M292 92 L392 192 H328 Q292 192 292 156 Z" fill="#071A3A"/>
+  <path d="M292 92 L292 156 Q292 192 328 192 H392 Z" fill="#E8EEF7"/>
 
-  <!-- Document card body -->
-  <path d="M 110 62 L 344 62 L 436 154 L 436 416 Q 436 450 402 450 L 110 450 Q 76 450 76 416 L 76 96 Q 76 62 110 62 Z"
-        fill="url(#sheetGrad)" stroke="#818CF8" stroke-opacity="0.42" stroke-width="4"/>
-
-  <!-- Fold shadow & vibrant teal dog-ear -->
-  <path d="M 344 154 L 434 154 L 434 170 L 352 170 Q 344 170 344 162 Z"
-        fill="#090F1E" fill-opacity="0.38"/>
-  <path d="M 344 62 L 436 154 L 368 154 Q 344 154 344 130 Z"
-        fill="url(#tealGrad)"/>
-
-  <!-- Source document accent lines -->
-  <rect x="114" y="104" width="126" height="18" rx="9" fill="#818CF8"/>
-  <rect x="114" y="136" width="186" height="14" rx="7" fill="#64748B" fill-opacity="0.72"/>
-
-  <!-- Hero geometric "MD" mark -->
-  <path d="M 114 346 L 114 188 L 144 188 L 186 258 L 228 188 L 258 188 L 258 346 L 228 346 L 228 242 L 195 296 L 177 296 L 144 242 L 144 346 Z"
-        fill="#F8FAFC"/>
-  <path fill-rule="evenodd"
-        d="M 280 188 L 330 188 C 374 188 398 218 398 267 C 398 316 374 346 330 346 L 280 346 Z
-           M 310 216 L 328 216 C 354 216 368 235 368 267 C 368 299 354 318 328 318 L 310 318 Z"
-        fill="#F8FAFC"/>
-
-  <!-- Bottom teal Markdown conversion accent bar & downward arrow -->
-  <rect x="114" y="384" width="228" height="22" rx="11" fill="url(#tealGrad)"/>
-  <path d="M 372 372 L 388 372 L 388 394 L 402 394 L 380 420 L 358 394 L 372 394 Z"
-        fill="url(#tealGrad)"/>
+  <!-- Teal-to-indigo conversion bar -->
+  <rect x="164" y="332" width="196" height="36" rx="18" fill="url(#barGrad)"/>
 </svg>

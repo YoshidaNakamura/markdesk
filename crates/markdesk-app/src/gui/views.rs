@@ -7,7 +7,8 @@ use crate::gui::theme::{
 };
 use eframe::egui::{
     self, text::LayoutJob, Align, Align2, Color32, CornerRadius, FontId, Id, Key, Label, Layout,
-    Margin, Order, RichText, ScrollArea, Sense, Stroke, StrokeKind, TextEdit, TextFormat, Vec2,
+    Margin, Order, Pos2, Rect, RichText, ScrollArea, Sense, Stroke, StrokeKind, TextEdit,
+    TextFormat, TextureHandle, Vec2,
 };
 use egui_commonmark::{CommonMarkCache, CommonMarkViewer};
 use markdesk_core::{ConversionResult, Format};
@@ -33,124 +34,105 @@ pub enum UiAction {
     EnableChunkPreset(ChunkPreset),
 }
 
-/// Top toolbar: branding, file actions, AI/RAG toggles, chunk selector, theme toggle.
+/// Top toolbar: logo, primary actions, and a compact Options menu.
 pub fn render_top_toolbar(
     ui: &mut egui::Ui,
     state: &mut WorkbenchState,
     pal: &Palette,
+    logo: &TextureHandle,
     actions: &mut Vec<UiAction>,
 ) {
     let frame = egui::Frame::new()
         .fill(pal.bg_sidebar)
         .stroke(Stroke::new(1.0, pal.border))
-        .inner_margin(Margin::symmetric(14, 9));
+        .inner_margin(Margin::symmetric(16, 10));
 
     egui::Panel::top("markdesk_top_toolbar")
         .frame(frame)
         .show(ui, |ui| {
-            ui.horizontal_wrapped(|ui| {
-                // Brand badge + title
-                egui::Frame::new()
-                    .fill(pal.accent)
-                    .corner_radius(CornerRadius::same(7))
-                    .inner_margin(Margin::symmetric(7, 4))
-                    .show(ui, |ui| {
-                        ui.label(
-                            RichText::new("MD")
-                                .size(12.5)
-                                .strong()
-                                .color(Color32::WHITE),
-                        );
-                    });
+            ui.horizontal(|ui| {
+                ui.add(
+                    egui::Image::from_texture(logo)
+                        .fit_to_exact_size(Vec2::splat(24.0))
+                        .corner_radius(6),
+                );
+                ui.label(
+                    RichText::new("MarkDesk")
+                        .size(16.0)
+                        .strong()
+                        .color(pal.text_primary),
+                );
 
-                ui.vertical(|ui| {
-                    ui.spacing_mut().item_spacing.y = 0.0;
-                    ui.label(
-                        RichText::new("MarkDesk")
-                            .size(15.0)
-                            .strong()
-                            .color(pal.text_primary),
-                    );
-                    ui.label(
-                        RichText::new("Pure-Rust Office & PDF Workbench")
-                            .size(10.5)
-                            .color(pal.text_muted),
-                    );
-                });
+                ui.add_space(16.0);
 
-                ui.add_space(6.0);
-                ui.separator();
-                ui.add_space(4.0);
-
-                // Primary file actions
-                if accent_button(ui, "+ Add Files", pal)
+                if accent_button(ui, "Open", pal)
                     .on_hover_text("Open document files to convert (Ctrl+O / Cmd+O)")
                     .clicked()
                 {
                     actions.push(UiAction::PickFiles);
                 }
-                if ui.button("Add Folder").clicked() {
+                if ui
+                    .button("Add Folder")
+                    .on_hover_text("Add every supported document in a folder")
+                    .clicked()
+                {
                     actions.push(UiAction::PickFolder);
                 }
 
                 let has_completed = state.completed_count() > 0;
-                if ui
-                    .add_enabled(has_completed, egui::Button::new("Export All (.md)"))
-                    .on_hover_text("Export all converted documents to a directory as .md files")
-                    .clicked()
-                {
-                    actions.push(UiAction::ExportAllMarkdown);
-                }
-                if ui
-                    .add_enabled(has_completed, egui::Button::new("Export All (.json)"))
-                    .on_hover_text(
-                        "Export all converted documents to a directory as full RAG .json files",
-                    )
-                    .clicked()
-                {
-                    actions.push(UiAction::ExportAllJson);
-                }
+                ui.add_enabled_ui(has_completed, |ui| {
+                    ui.menu_button("Export", |ui| {
+                        if ui
+                            .button("Markdown (.md)")
+                            .on_hover_text(
+                                "Export all converted documents to a directory as .md files",
+                            )
+                            .clicked()
+                        {
+                            actions.push(UiAction::ExportAllMarkdown);
+                            ui.close();
+                        }
+                        if ui
+                            .button("JSON (.json)")
+                            .on_hover_text(
+                                "Export all converted documents to a directory as full RAG .json files",
+                            )
+                            .clicked()
+                        {
+                            actions.push(UiAction::ExportAllJson);
+                            ui.close();
+                        }
+                    })
+                    .response
+                    .on_hover_text("Export converted documents");
+                });
 
-                ui.add_space(4.0);
-                ui.separator();
-                ui.add_space(4.0);
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    let theme_text = match state.theme {
+                        ThemeMode::Dark => "Light",
+                        ThemeMode::Light => "Dark",
+                    };
+                    if ui
+                        .button(RichText::new(theme_text).size(12.5))
+                        .on_hover_text("Switch Dark / Light theme")
+                        .clicked()
+                    {
+                        actions.push(UiAction::ToggleTheme);
+                    }
 
-                // AI / RAG controls (instant in-memory reprocessing via cached ParsedDocument)
-                let mut options_changed = false;
+                    let mut options_changed = false;
+                    ui.menu_button("Options", |ui| {
+                        ui.set_min_width(220.0);
+                        if ui.checkbox(&mut state.frontmatter, "Frontmatter").changed() {
+                            options_changed = true;
+                        }
+                        if ui.checkbox(&mut state.redact_pii, "Redact PII").changed() {
+                            options_changed = true;
+                        }
 
-                if toggle_chip(
-                    ui,
-                    &mut state.frontmatter,
-                    "Frontmatter",
-                    pal.accent_soft,
-                    pal.accent,
-                    pal,
-                ) {
-                    options_changed = true;
-                }
-
-                if toggle_chip(
-                    ui,
-                    &mut state.redact_pii,
-                    "Redact PII",
-                    pal.warning_soft,
-                    pal.warning,
-                    pal,
-                ) {
-                    options_changed = true;
-                }
-
-                ui.label(RichText::new("Chunks:").size(12.0).color(pal.text_muted));
-                let prev_preset = state.chunk_preset;
-                let selected_chunk_text = if state.chunk_preset == ChunkPreset::Off {
-                    "Off".to_string()
-                } else {
-                    format!("{} tok", state.chunk_preset.label())
-                };
-                egui::ComboBox::from_id_salt("chunk_tokens_combo")
-                    .selected_text(selected_chunk_text)
-                    .width(84.0)
-                    .show_ui(ui, |ui| {
+                        ui.add_space(4.0);
+                        ui.label(RichText::new("Chunks").size(12.0).color(pal.text_muted));
+                        let prev_preset = state.chunk_preset;
                         for &preset in ChunkPreset::ALL {
                             let label = if preset == ChunkPreset::Off {
                                 "Off".to_string()
@@ -159,36 +141,26 @@ pub fn render_top_toolbar(
                             };
                             ui.selectable_value(&mut state.chunk_preset, preset, label);
                         }
-                    });
-                if state.chunk_preset != prev_preset {
-                    options_changed = true;
-                }
+                        if state.chunk_preset != prev_preset {
+                            options_changed = true;
+                        }
 
-                if options_changed && !state.items.is_empty() {
-                    actions.push(UiAction::ReprocessOptions);
-                }
+                        ui.separator();
+                        let has_items = !state.items.is_empty();
+                        if ui
+                            .add_enabled(has_items, egui::Button::new("Re-convert"))
+                            .on_hover_text("Re-read and re-convert all queued files from disk")
+                            .clicked()
+                        {
+                            actions.push(UiAction::ReconvertAll);
+                            ui.close();
+                        }
+                    })
+                    .response
+                    .on_hover_text("Frontmatter, PII redaction, RAG chunks, and re-convert");
 
-                let has_items = !state.items.is_empty();
-                if ui
-                    .add_enabled(has_items, egui::Button::new("Re-convert"))
-                    .on_hover_text("Re-read and re-convert all queued files from disk")
-                    .clicked()
-                {
-                    actions.push(UiAction::ReconvertAll);
-                }
-
-                // Right-aligned Theme toggle
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    let theme_text = match state.theme {
-                        ThemeMode::Dark => "Light Mode",
-                        ThemeMode::Light => "Dark Mode",
-                    };
-                    if ui
-                        .button(RichText::new(theme_text).size(12.0))
-                        .on_hover_text("Switch Dark / Light theme")
-                        .clicked()
-                    {
-                        actions.push(UiAction::ToggleTheme);
+                    if options_changed && !state.items.is_empty() {
+                        actions.push(UiAction::ReprocessOptions);
                     }
                 });
             });
@@ -200,7 +172,7 @@ pub fn render_status_bar(ui: &mut egui::Ui, state: &WorkbenchState, pal: &Palett
     let frame = egui::Frame::new()
         .fill(pal.bg_sidebar)
         .stroke(Stroke::new(1.0, pal.border))
-        .inner_margin(Margin::symmetric(14, 6));
+        .inner_margin(Margin::symmetric(16, 7));
 
     egui::Panel::bottom("markdesk_status_bar")
         .frame(frame)
@@ -228,7 +200,6 @@ pub fn render_status_bar(ui: &mut egui::Ui, state: &WorkbenchState, pal: &Palett
                     ui.label(
                         RichText::new(format!("{total_pii} PII redacted"))
                             .size(11.5)
-                            .strong()
                             .color(pal.warning),
                     );
                 }
@@ -246,9 +217,9 @@ pub fn render_status_bar(ui: &mut egui::Ui, state: &WorkbenchState, pal: &Palett
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     ui.add(
                         Label::new(
-                            RichText::new("• Offline · Pure Rust")
+                            RichText::new("Offline · Pure Rust")
                                 .size(11.5)
-                                .color(pal.teal),
+                                .color(pal.text_muted),
                         )
                         .extend(),
                     );
@@ -303,22 +274,7 @@ pub fn render_sidebar(
                 });
             });
 
-            ui.add_space(6.0);
-
-            // Compact drop hint
-            egui::Frame::new()
-                .fill(pal.bg_elevated)
-                .stroke(Stroke::new(1.0, pal.border))
-                .corner_radius(CornerRadius::same(7))
-                .inner_margin(Margin::symmetric(10, 7))
-                .show(ui, |ui| {
-                    ui.set_width(ui.available_width());
-                    ui.label(
-                        RichText::new("Drop files or folders anywhere to queue")
-                            .size(11.5)
-                            .color(pal.text_muted),
-                    );
-                });
+            ui.add_space(8.0);
 
             // Batch conversion progress bar
             if let Some((done, total)) = state.active_progress() {
@@ -503,7 +459,7 @@ pub fn render_central_panel(
 
     egui::CentralPanel::default().frame(frame).show(ui, |ui| {
         let Some(selected) = state.selected_item().cloned() else {
-            render_empty_state(ui, state.theme, pal, actions);
+            render_empty_state(ui, pal, actions);
             return;
         };
 
@@ -511,88 +467,121 @@ pub fn render_central_panel(
     });
 }
 
-fn render_empty_state(
-    ui: &mut egui::Ui,
-    mode: ThemeMode,
-    pal: &Palette,
-    actions: &mut Vec<UiAction>,
-) {
-    ui.vertical_centered(|ui| {
-        let top_pad = ((ui.available_height() - 360.0) * 0.35).max(20.0);
-        ui.add_space(top_pad);
+fn render_empty_state(ui: &mut egui::Ui, pal: &Palette, actions: &mut Vec<UiAction>) {
+    let available = ui.available_size();
+    let drop_w = (available.x - 48.0).clamp(280.0, 560.0);
+    let drop_h = (available.y - 48.0).clamp(240.0, 360.0);
+    let top_pad = ((available.y - drop_h) * 0.5).max(12.0);
 
-        let card_width = ui.available_width().min(660.0);
-        egui::Frame::new()
-            .fill(pal.bg_surface)
-            .stroke(Stroke::new(1.5, pal.border_strong))
-            .corner_radius(CornerRadius::same(14))
-            .inner_margin(Margin::symmetric(32, 30))
-            .show(ui, |ui| {
-                ui.set_width(card_width - 64.0);
-                ui.vertical_centered(|ui| {
-                    pill_badge(
-                        ui,
-                        "100% OFFLINE · PURE-RUST ENGINE",
-                        pal.accent_soft,
-                        pal.accent,
-                    );
-                    ui.add_space(12.0);
-                    ui.label(
-                        RichText::new("Drop Office & PDF Documents Here")
-                            .size(22.0)
-                            .strong()
-                            .color(pal.text_primary),
-                    );
-                    ui.add_space(6.0);
-                    ui.label(
-                        RichText::new(
-                            "Instant conversion to AI/RAG-ready Markdown & JSON with token counting, heading-aware chunking, and offline PII redaction.",
-                        )
+    ui.vertical_centered(|ui| {
+        ui.add_space(top_pad);
+        let (rect, _) = ui.allocate_exact_size(Vec2::new(drop_w, drop_h), Sense::hover());
+        ui.painter()
+            .rect_filled(rect, CornerRadius::same(16), pal.bg_surface);
+        paint_dashed_rounded_rect(ui, rect, pal.border_strong);
+
+        ui.scope_builder(egui::UiBuilder::new().max_rect(rect.shrink(28.0)), |ui| {
+            ui.vertical_centered(|ui| {
+                ui.add_space(((drop_h - 168.0) * 0.28).max(12.0));
+                paint_drop_arrow(ui, pal.text_muted);
+                ui.add_space(14.0);
+                ui.label(
+                    RichText::new("Drop files here")
+                        .size(20.0)
+                        .strong()
+                        .color(pal.text_primary),
+                );
+                ui.add_space(6.0);
+                ui.label(
+                    RichText::new("Office documents, PDFs, or a folder")
                         .size(13.0)
                         .color(pal.text_muted),
-                    );
-
-                    ui.add_space(20.0);
-
-                    // Primary CTA row
-                    ui.horizontal(|ui| {
-                        let btn_group_w = 240.0;
-                        let pad = ((ui.available_width() - btn_group_w) * 0.5).max(0.0);
-                        ui.add_space(pad);
-                        if accent_button(ui, "  Open Files...  ", pal)
-                            .on_hover_text("Open files (Ctrl+O / Cmd+O)")
-                            .clicked()
-                        {
-                            actions.push(UiAction::PickFiles);
-                        }
-                        ui.add_space(8.0);
-                        if ui.button("  Open Folder...  ").clicked() {
-                            actions.push(UiAction::PickFolder);
-                        }
-                    });
-
-                    ui.add_space(22.0);
-                    ui.separator();
-                    ui.add_space(14.0);
-
-                    ui.label(
-                        RichText::new("SUPPORTED FORMATS")
-                            .size(10.5)
-                            .strong()
-                            .color(pal.text_muted),
-                    );
+                );
+                ui.add_space(20.0);
+                ui.horizontal(|ui| {
+                    let btn_group_w = 236.0;
+                    let pad = ((ui.available_width() - btn_group_w) * 0.5).max(0.0);
+                    ui.add_space(pad);
+                    if accent_button(ui, "Open Files", pal)
+                        .on_hover_text("Open files (Ctrl+O / Cmd+O)")
+                        .clicked()
+                    {
+                        actions.push(UiAction::PickFiles);
+                    }
                     ui.add_space(8.0);
-
-                    ui.horizontal_wrapped(|ui| {
-                        ui.spacing_mut().item_spacing = Vec2::new(6.0, 6.0);
-                        for &fmt in markdesk_core::supported_formats() {
-                            let (bg, fg) = format_badge_colors(fmt, mode);
-                            pill_badge(ui, &format!(".{}", fmt.as_str()), bg, fg);
-                        }
-                    });
+                    if ui.button("Open Folder").clicked() {
+                        actions.push(UiAction::PickFolder);
+                    }
                 });
             });
+        });
     });
+}
+
+fn paint_dashed_rounded_rect(ui: &egui::Ui, rect: Rect, color: Color32) {
+    let stroke = Stroke::new(1.6, color);
+    let dash = 8.0;
+    let gap = 6.0;
+    let inset = rect.shrink(1.0);
+    let corners = [
+        (inset.left_top(), inset.right_top()),
+        (inset.right_top(), inset.right_bottom()),
+        (inset.right_bottom(), inset.left_bottom()),
+        (inset.left_bottom(), inset.left_top()),
+    ];
+    for (start, end) in corners {
+        paint_dashed_line(ui, start, end, dash, gap, stroke);
+    }
+}
+
+fn paint_dashed_line(ui: &egui::Ui, start: Pos2, end: Pos2, dash: f32, gap: f32, stroke: Stroke) {
+    let delta = end - start;
+    let length = delta.length();
+    if length <= 0.0 {
+        return;
+    }
+    let dir = delta / length;
+    let mut traveled = 0.0;
+    while traveled < length {
+        let seg_end = (traveled + dash).min(length);
+        ui.painter()
+            .line_segment([start + dir * traveled, start + dir * seg_end], stroke);
+        traveled += dash + gap;
+    }
+}
+
+fn paint_drop_arrow(ui: &mut egui::Ui, color: Color32) {
+    let (rect, _) = ui.allocate_exact_size(Vec2::new(36.0, 36.0), Sense::hover());
+    let stroke = Stroke::new(2.0, color);
+    let cx = rect.center().x;
+    ui.painter().line_segment(
+        [
+            Pos2::new(cx, rect.top() + 4.0),
+            Pos2::new(cx, rect.bottom() - 12.0),
+        ],
+        stroke,
+    );
+    ui.painter().line_segment(
+        [
+            Pos2::new(cx - 8.0, rect.bottom() - 20.0),
+            Pos2::new(cx, rect.bottom() - 12.0),
+        ],
+        stroke,
+    );
+    ui.painter().line_segment(
+        [
+            Pos2::new(cx + 8.0, rect.bottom() - 20.0),
+            Pos2::new(cx, rect.bottom() - 12.0),
+        ],
+        stroke,
+    );
+    ui.painter().line_segment(
+        [
+            Pos2::new(rect.left() + 4.0, rect.bottom() - 4.0),
+            Pos2::new(rect.right() - 4.0, rect.bottom() - 4.0),
+        ],
+        stroke,
+    );
 }
 
 fn render_active_document(
@@ -1568,7 +1557,7 @@ fn render_metadata_view(
                         let msg = if state.redact_pii {
                             "No emails, phone numbers, credit cards, or API keys were detected."
                         } else {
-                            "Toggle \"Redact PII\" in the top toolbar to scan and mask sensitive entities offline."
+                            "Turn on Redact PII in Options to scan and mask sensitive entities offline."
                         };
                         ui.label(RichText::new(msg).size(12.0).color(pal.text_muted));
                     } else {

@@ -69,6 +69,7 @@ struct MarkDeskApp {
     cache: CommonMarkCache,
     cached_json: Option<(u64, u64, String)>,
     clipboard: Option<arboard::Clipboard>,
+    logo: Option<egui::TextureHandle>,
     tx: mpsc::Sender<WorkerResult>,
     rx: mpsc::Receiver<WorkerResult>,
 }
@@ -83,9 +84,23 @@ impl MarkDeskApp {
             cache: CommonMarkCache::default(),
             cached_json: None,
             clipboard: None,
+            logo: None,
             tx,
             rx,
         }
+    }
+
+    fn logo_texture(&mut self, ctx: &egui::Context) -> egui::TextureHandle {
+        if let Some(logo) = &self.logo {
+            return logo.clone();
+        }
+        let image = egui::ColorImage::from_rgba_unmultiplied(
+            [ICON_DIMENSION as usize, ICON_DIMENSION as usize],
+            ICON_RGBA_BYTES,
+        );
+        let handle = ctx.load_texture("markdesk_logo", image, egui::TextureOptions::LINEAR);
+        self.logo = Some(handle.clone());
+        handle
     }
 
     fn drain_worker_results(&mut self, ctx: &egui::Context) {
@@ -509,8 +524,9 @@ impl eframe::App for MarkDeskApp {
         let mut actions = Vec::new();
 
         self.handle_shortcuts(&ctx, &mut actions);
+        let logo = self.logo_texture(&ctx);
 
-        render_top_toolbar(ui, &mut self.state, &pal, &mut actions);
+        render_top_toolbar(ui, &mut self.state, &pal, &logo, &mut actions);
         render_status_bar(ui, &self.state, &pal);
         render_sidebar(ui, &self.state, &pal, &mut actions);
         render_central_panel(
